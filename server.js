@@ -469,7 +469,16 @@ const server = http.createServer(async (req, res) => {
               streamInfo = 'stream: ok (' + (st.url.startsWith('https') ? 'https' : 'http') + ')';
             } catch (e) { streamInfo = 'stream: ' + e.message.slice(0, 120); }
           }
-          return sendJson(res, { ok: true, channels: items.length, detail: profInfo + ' | ' + streamInfo });
+          let vodInfo = '';
+          try {
+            const vod = await fetchList(cfg, 'vod');
+            vodInfo = ' | vod: ' + vod.length;
+            if (vod.length) {
+              try { await createStream(cfg, 'vod', vod[0]); vodInfo += ' stream ok'; }
+              catch (e) { vodInfo += ' stream: ' + e.message.slice(0, 80); }
+            }
+          } catch (e) { vodInfo = ' | vod: ' + e.message.slice(0, 80); }
+          return sendJson(res, { ok: true, channels: items.length, detail: profInfo + ' | ' + streamInfo + vodInfo });
         } catch (err) {
           const probes = [];
           for (const [name, params] of [
