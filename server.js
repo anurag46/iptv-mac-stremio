@@ -98,6 +98,7 @@ function endpointCandidates(portal) {
     candidates.push(`${u.origin}${base}/server/load.php`);
   }
   candidates.push(`${u.origin}/portal.php`);
+  candidates.push(`${u.origin}/server/load.php`);
   candidates.push(`${u.origin}/stalker_portal/server/load.php`);
   candidates.push(`${u.origin}${path}/portal.php`);
   return [...new Set(candidates)];
@@ -120,12 +121,25 @@ async function portalRequest(cfg, endpoint, params, token) {
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(url, { headers, redirect: 'follow' });
   const text = await res.text();
-  if (!res.ok) throw new Error(`portal ${res.status}`);
+  if (!res.ok) throw new Error(`portal HTTP ${res.status}`);
   let data;
   try {
     data = JSON.parse(text);
   } catch {
-    throw new Error('portal returned non-JSON (check portal URL)');
+    // Some portals wrap JSON in junk (e.g. /*-secure-*/ ... ); extract it.
+    const start = Math.min(
+      ...['{', '['].map((c) => {
+        const i = text.indexOf(c);
+        return i === -1 ? Infinity : i;
+      })
+    );
+    const end = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+    try {
+      data = JSON.parse(text.slice(start, end + 1));
+    } catch {
+      const ct = res.headers.get('content-type') || 'unknown';
+      throw new Error(`portal returned non-JSON (HTTP ${res.status}, ${ct}, ${text.length} bytes)`);
+    }
   }
   return data.js !== undefined ? data.js : data;
 }
@@ -316,7 +330,7 @@ code{word-break:break-all;display:block;margin-top:16px;background:#f4f4f4;paddi
 addon URL only — use a service you are authorized to use, and don't share your install link.</p>
 <label>Portal URL</label><input id="portal" placeholder="http://host:8080/c/">
 <label>MAC address</label><input id="mac" placeholder="00:1A:79:XX:XX:XX">
-<button id="install">Install in Stremio</button> <button id="copy" type="button">Copy manifest link</button>
+<button id="install">Install in Stremio</button> <button id="copy" type="button">Copy manifest link</button> <button id="test" type="button">Test portal</button><p id="testresult"></p>
 <code id="link"></code>
 <script>
 function build(){
@@ -328,6 +342,16 @@ function build(){
   return manifest;
 }
 document.querySelectorAll('input').forEach(function(i){i.addEventListener('input',build)});
+document.getElementById('test').onclick=async function(){
+  var out=document.getElementById('testresult');
+  out.textContent='Testing portal connection...';
+  try{
+    var m=build();
+    var r=await fetch(m.replace(/manifest\.json$/,'test'));
+    var d=await r.json();
+    out.textContent=d.ok?('Portal OK - '+d.channels+' live channels found. Now copy the manifest link into Stremio.'):('Portal test failed: '+d.error);
+  }catch(e){out.textContent='Test failed: '+e.message;}
+};
 document.getElementById('copy').onclick=function(){
   var m=build();
   if(navigator.clipboard){navigator.clipboard.writeText(m);}
@@ -356,6 +380,15 @@ const server = http.createServer(async (req, res) => {
       return res.end(configurePage(req.headers.host));
     }
     if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name });
+    if (parts[0] === 'test') {
+      if (!cfg) return sendJson(res, { ok: false, error: 'missing portal/MAC' }, 400);
+      try {
+        const items = await fetchList(cfg, 'live');
+        return sendJson(res, { ok: true, channels: items.length });
+      } catch (err) {
+        return sendJson(res, { ok: false, error: err.message });
+      }
+    }
     if (parts[0] === 'manifest.json') {
       if (!cfg) return sendJson(res, manifest);
       // Configured install: Stremio must not ask for configuration again.
@@ -418,6 +451,10 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, { error: 'not found' }, 404);
   } catch (err) {
     console.error('request failed:', err.message);
+    const path = (req.url || '').split('?')[0];
+    if (path.includes('/catalog/')) return sendJson(res, { metas: [] });
+    if (path.includes('/stream/')) return sendJson(res, { streams: [] });
+    if (path.includes('/meta/')) return sendJson(res, { meta: null });
     return sendJson(res, { error: String((err && err.message) || err) }, 500);
   }
 });
