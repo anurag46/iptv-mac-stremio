@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.1.4',
+  version: '1.1.5',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -354,7 +354,10 @@ async function createStream(cfg, kind, item) {
   let cmd = (data && data.cmd) || item.cmd || '';
   // cmd is usually "ffmpeg http://..." or "auto http://..."
   const m = cmd.match(/https?:\/\/\S+/);
-  const url = m ? m[0] : cmd.trim();
+  let url = m ? m[0] : cmd.trim().replace(/^(ffmpeg|auto)\s+/i, '');
+  if (url.startsWith('/')) {
+    try { url = new URL(url, cfg.portal).toString(); } catch {}
+  }
   if (!url) throw new Error('portal did not return a stream URL');
   return { name: 'IPTV', title: item.name || 'Play', url };
 }
