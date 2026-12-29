@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.6.5',
+  version: '1.6.6',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -426,8 +426,8 @@ async function createStream(cfg, kind, item) {
           if (!cmdTry) continue;
           for (const fs of ['undefined']) {
           const variants = [
-            { type, action: 'create_link', cmd: cmdTry, series: sv, forced_storage: fs, disable_ad: '0', download: '0' },
             { type, action: 'create_link', cmd: cmdTry, series: sv, forced_storage: '', disable_ad: '0', download: '0', force_ch_link_check: '0' },
+            { type, action: 'create_link', cmd: cmdTry, series: sv, forced_storage: fs, disable_ad: '0', download: '0' },
             { type, action: 'create_link', cmd: cmdTry, series: String(row.id), forced_storage: fs, disable_ad: '0', download: '0' },
             { type, action: 'create_link', cmd: cmdTry, movie_id: String(item.id), forced_storage: fs, disable_ad: '0', download: '0' },
           ];
@@ -578,7 +578,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(configurePage(req.headers.host));
     }
-    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name, last: lastReqs.slice(-10), streamDiag: global.__sd || null, playDiag: global.__pd || null, catDiag: global.__cd || null, clDiag: global.__cl || null, clAlt: global.__clAlt || null, clErrs: global.__clErrs || null, itemKeys: global.__itemKeys || null, itemFlags: global.__itemFlags || null, filesDiag: global.__filesDiag || null });
+    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name, last: lastReqs.slice(-10), streamDiag: global.__sd || null, playDiag: global.__pd || null, catDiag: global.__cd || null, clDiag: global.__cl || null, clAlt: global.__clAlt || null, clErrs: global.__clErrs || null, itemKeys: global.__itemKeys || null, itemFlags: global.__itemFlags || null, filesDiag: global.__filesDiag || null, searchDiag: global.__searchDiag || null });
     lastReqs.push(parts.slice(0, 3).join('/').slice(0, 80));
     if (parts[0] === 'categories') {
       if (!cfg) return sendJson(res, { ok: false }, 400);
@@ -744,7 +744,17 @@ const server = http.createServer(async (req, res) => {
       const search = (extraParams.get('search') || '').toLowerCase();
       const skip = Number(extraParams.get('skip') || 0);
       const genre = extraParams.get('genre') || '';
-      let items = catMatch ? await fetchList(prov, kind, catMatch[3]) : await fetchList(prov, kind);
+      let items;
+      if (search && kind !== 'live') {
+        try {
+          const data = await portalCall(prov, { type: kind, action: 'get_ordered_list', category: '*', sortby: 'added', hd: '0', not_ended: '0', p: '1', search });
+          items = asArray(data);
+          global.__searchDiag = 'search:' + items.length;
+        } catch (e) { global.__searchDiag = 'search err ' + e.message.slice(0,60); items = await fetchList(prov, kind); }
+        if (!items.length) items = await fetchList(prov, kind);
+      } else {
+        items = catMatch ? await fetchList(prov, kind, catMatch[3]) : await fetchList(prov, kind);
+      }
       if (genre) {
         const cats = await fetchCategories(prov, kind);
         const cat = cats.find((c) => c.title === genre);
@@ -782,7 +792,7 @@ const server = http.createServer(async (req, res) => {
       const direct = await createStream(prov, kind, item);
       const cfgSeg = url.pathname.split('/').filter(Boolean)[0];
       const proxied = { name: 'IPTV', title: direct.title, url: `https://${req.headers.host}/${cfgSeg}/play/${kind}/${encodeURIComponent(itemId)}?p=${prov.pidx}` };
-      return sendJson(res, { streams: [proxied, { name: 'IPTV direct', title: direct.title, url: direct.url }] });
+      return sendJson(res, { streams: [{ name: 'IPTV', title: direct.title, url: direct.url }, { name: 'IPTV proxy', title: direct.title, url: proxied.url }] });
     }
 
     return sendJson(res, { error: 'not found' }, 404);
