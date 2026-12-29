@@ -531,10 +531,10 @@ const server = http.createServer(async (req, res) => {
     if ((parts[0] === 'meta' || parts[0] === 'stream') && parts[2]) {
       const id = decodeURIComponent(parts[2]).replace(/\.json$/, '');
       const m = id.match(/^iptv:(live|vod|series):(.+)$/);
-      if (!m) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [] });
+      if (!m) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [{ name: 'IPTV error', title: 'bad id: ' + id.slice(0,60), externalUrl: 'https://iptv-mac-stremio.onrender.com/configure' }] });
       const [, kind, itemId] = m;
       const item = await findItem(cfg, kind, itemId);
-      if (!item) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [] });
+      if (!item) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [{ name: 'IPTV error', title: 'item not found in ' + kind + ' list', externalUrl: 'https://iptv-mac-stremio.onrender.com/configure' }] });
       if (parts[0] === 'meta') {
         const meta = toMeta(cfg, kind, item);
         if (kind === 'series' || kind === 'live') {
@@ -559,7 +559,7 @@ const server = http.createServer(async (req, res) => {
     console.error('request failed:', err.message);
     const path = (req.url || '').split('?')[0];
     if (path.includes('/catalog/')) return sendJson(res, { metas: [] });
-    if (path.includes('/stream/')) return sendJson(res, { streams: [] });
+    if (path.includes('/stream/')) return sendJson(res, { streams: [{ name: 'IPTV error', title: String(err.message).slice(0,120), externalUrl: 'https://iptv-mac-stremio.onrender.com/configure' }] });
     if (path.includes('/meta/')) return sendJson(res, { meta: null });
     return sendJson(res, { error: String((err && err.message) || err) }, 500);
   }
