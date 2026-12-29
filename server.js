@@ -212,6 +212,14 @@ async function getSession(cfg, force = false) {
           const pr = await portalRequest(cfg, endpoint, params, token, !withBearer);
           if (pr && pr.status === 1) { lastProfileError = `blocked: ${pr.msg || pr.block_msg || 'status 1'}`; continue; }
           if (pr && pr.status === 2) { lastProfileError = 'login/password required (status 2)'; continue; }
+          // Profile success alone does not prove token adoption:
+          // validate with a token-protected call before accepting.
+          try {
+            await portalRequest(cfg, endpoint, { type: 'itv', action: 'get_genres' }, token);
+          } catch (ve) {
+            lastProfileError = 'variant ' + variants.indexOf(params) + (withBearer ? 'b' : '') + ' genres: ' + ve.message;
+            continue;
+          }
           profile = pr;
           profile._variant = variants.indexOf(params) + (withBearer ? 'b' : '');
           break;
