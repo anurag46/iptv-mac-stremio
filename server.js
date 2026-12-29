@@ -59,6 +59,7 @@ const manifest = {
     { key: 'sn', type: 'text', title: 'Serial number (optional)' },
     { key: 'device_id', type: 'text', title: 'Device ID (optional)' },
     { key: 'device_id2', type: 'text', title: 'Device ID 2 (optional)' },
+    { key: 'signature', type: 'text', title: 'Signature / SG (optional)' },
   ],
   behaviorHints: { configurable: true, configurationRequired: true },
 };
@@ -84,7 +85,8 @@ function normalizeConfig(obj) {
   const sn = obj.sn ? String(obj.sn).trim() : '';
   const deviceId = obj.device_id ? String(obj.device_id).trim() : '';
   const deviceId2 = obj.device_id2 ? String(obj.device_id2).trim() : deviceId;
-  return { portal, mac, sn, deviceId, deviceId2 };
+  const signature = obj.signature ? String(obj.signature).trim() : '';
+  return { portal, mac, sn, deviceId, deviceId2, signature };
 }
 function configKey(cfg) {
   return crypto.createHash('sha256').update(cfg.portal + '|' + cfg.mac + '|' + (cfg.sn||'') + '|' + (cfg.deviceId||'')).digest('hex').slice(0, 16);
@@ -179,10 +181,12 @@ async function getSession(cfg, force = false) {
       }
       const token = hs && hs.token;
       if (!token) throw new Error('no token in handshake');
-      const sn = cfg.sn || crypto.createHash('md5').update(cfg.mac).digest('hex').slice(0, 13).toUpperCase();
-      const deviceId = cfg.deviceId || crypto.createHash('sha256').update(cfg.mac).digest('hex').toUpperCase();
+      // Identity values are only sent when the user provides them from
+      // their STB app; fabricated hashes cause "Not valid hash" blocks.
+      const sn = cfg.sn || '';
+      const deviceId = cfg.deviceId || '';
       const deviceId2 = cfg.deviceId2 || deviceId;
-      const signature = crypto.createHash('sha256').update(sn + cfg.mac + deviceId + deviceId2).digest('hex').toUpperCase();
+      const signature = cfg.signature || '';
       // Profile call completes login on most portals; ignore failures.
       const profile = await portalRequest(
         cfg,
@@ -368,6 +372,7 @@ addon URL only — use a service you are authorized to use, and don't share your
 <label>Serial number (optional, from your STB app)</label><input id="sn" placeholder="e.g. 0123456789ABC">
 <label>Device ID (optional)</label><input id="device_id" placeholder="Device ID from your STB app">
 <label>Device ID 2 (optional, if different)</label><input id="device_id2" placeholder="Leave blank if same as Device ID">
+<label>Signature / SG (optional, from your STB app)</label><input id="signature" placeholder="Signature if your app shows one">
 <button id="install">Install in Stremio</button> <button id="copy" type="button">Copy manifest link</button> <button id="test" type="button">Test portal</button><p id="testresult"></p>
 <code id="link"></code>
 <script>
@@ -376,6 +381,7 @@ function build(){
   var sn=document.getElementById('sn').value.trim(); if(sn)cfg.sn=sn;
   var did=document.getElementById('device_id').value.trim(); if(did)cfg.device_id=did;
   var did2=document.getElementById('device_id2').value.trim(); if(did2)cfg.device_id2=did2;
+  var sig=document.getElementById('signature').value.trim(); if(sig)cfg.signature=sig;
   var enc=encodeURIComponent(JSON.stringify(cfg));
   var manifest='https://${host}/'+enc+'/manifest.json';
   document.getElementById('link').textContent=manifest;
