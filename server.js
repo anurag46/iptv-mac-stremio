@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.3.0',
+  version: '1.4.0',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -278,26 +278,29 @@ function asArray(data) {
   return [];
 }
 
-async function fetchList(cfg, kind) {
-  const key = configKey(cfg) + ':' + kind;
+async function fetchList(cfg, kind, categoryId) {
+  const key = configKey(cfg) + ':' + kind + (categoryId ? ':cat' + categoryId : '');
   const hit = listCache.get(key);
   if (hit && Date.now() - hit.at < LIST_MS) return hit.items;
   let items = [];
-  if (kind === 'live') {
+  if (kind === 'live' && !categoryId) {
     try {
       const data = await portalCall(cfg, { type: 'itv', action: 'get_all_channels' });
       items = asArray(data);
     } catch (e1) {
       const data = await portalCall(cfg, {
-        type: 'itv', action: 'get_ordered_list', genre: '*', sortby: 'number', hd: '0', p: '1',
+        type: 'itv', action: 'get_ordered_list', genre: categoryId || '*', sortby: 'number', hd: '0', p: '1',
       }).catch((e2) => { throw new Error(`channels: ${e1.message} | ordered_list: ${e2.message}`); });
       items = asArray(data);
     }
+  } else if (kind === 'live') {
+    const data = await portalCall(cfg, { type: 'itv', action: 'get_ordered_list', genre: categoryId, sortby: 'number', hd: '0', p: '1' });
+    items = asArray(data);
   } else {
     const type = kind === 'vod' ? 'vod' : 'series';
     // Fetch pages in parallel batches so stream/meta lookups stay fast.
     const fetchPage = (page) => portalCall(cfg, {
-      type, action: 'get_ordered_list', category: '*', sortby: 'added',
+      type, action: 'get_ordered_list', category: categoryId || '*', sortby: 'added',
       hd: '0', not_ended: '0', p: String(page),
     }).catch(() => null);
     const first = await fetchPage(1);
@@ -350,9 +353,15 @@ async function fetchCategories(cfg, kind) {
   let items = [];
   try {
     const type = kind === 'live' ? 'itv' : kind;
-    const action = kind === 'live' ? 'get_genres' : 'get_categories';
-    const data = await portalCall(cfg, { type, action });
-    items = asArray(data).map((c) => ({ id: String(c.id), title: c.title || c.name || String(c.id) })).filter((c) => c.title && c.id !== '*');
+    const actions = kind === 'live' ? ['get_genres'] : ['get_categories', 'get_genres'];
+    for (const action of actions) {
+      try {
+        const data = await portalCall(cfg, { type, action });
+        items = asArray(data).map((c) => ({ id: String(c.id), title: c.title || c.name || String(c.id) })).filter((c) => c.title && c.id !== '*');
+        global.__cd = { ...(global.__cd || {}), [kind]: action + ':' + items.length + ' keys:' + (asArray(data)[0] ? Object.keys(asArray(data)[0]).slice(0,8).join(',') : 'none') };
+        if (items.length) break;
+      } catch (e) { global.__cd = { ...(global.__cd || {}), [kind]: action + ' err ' + e.message.slice(0,60) }; }
+    }
   } catch {}
   catCache.set(key, { at: Date.now(), items });
   return items;
@@ -472,7 +481,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(configurePage(req.headers.host));
     }
-    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name, last: lastReqs.slice(-10), streamDiag: global.__sd || null });
+    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name, last: lastReqs.slice(-10), streamDiag: global.__sd || null, playDiag: global.__pd || null, catDiag: global.__cd || null });
     lastReqs.push(parts.slice(0, 3).join('/').slice(0, 80));
     if (parts[0] === 'test') {
       if (!cfg) return sendJson(res, { ok: false, error: 'missing portal/MAC' }, 400);
@@ -524,11 +533,18 @@ const server = http.createServer(async (req, res) => {
       const { config, behaviorHints, ...rest } = manifest;
       const kindById = { 'iptv-live': 'live', 'iptv-vod': 'vod', 'iptv-series': 'series' };
       rest.catalogs = JSON.parse(JSON.stringify(manifest.catalogs.filter((c) => cfg.catalogs.includes(kindById[c.id]))));
+      const extraCatalogs = [];
       for (const c of rest.catalogs) {
-        const cats = await fetchCategories(cfg, kindById[c.id]);
+        const kind = kindById[c.id];
+        const cats = await fetchCategories(cfg, kind);
         const g = c.extra.find((e) => e.name === 'genre');
         if (g) g.options = cats.map((x) => x.title);
+        for (const cat of cats.slice(0, 40)) {
+          extraCatalogs.push({ type: c.type, id: `iptv-${kind}-cat-${cat.id}`, name: `${c.name} - ${cat.title}`,
+            extraSupported: ['search', 'skip'], extra: [{ name: 'search', isRequired: false }, { name: 'skip', isRequired: false }] });
+        }
       }
+      rest.catalogs = [...rest.catalogs, ...extraCatalogs];
       return sendJson(res, rest);
     }
 
@@ -547,11 +563,13 @@ const server = http.createServer(async (req, res) => {
       const item = await findItem(cfg, kind, decodeURIComponent(parts[2]));
       if (!item) { res.writeHead(404); return res.end('not found'); }
       const stream = await createStream(cfg, kind, item);
+      global.__pd = { urlScheme: stream.url.split(':')[0], len: stream.url.length };
       const upstream = await fetch(stream.url, { headers: { 'User-Agent': UA, ...(req.headers.range ? { Range: req.headers.range } : {}) }, redirect: 'follow' });
       const headers = { 'Access-Control-Allow-Origin': '*' };
       for (const h of ['content-type','content-length','content-range','accept-ranges']) {
         const v = upstream.headers.get(h); if (v) headers[h] = v;
       }
+      global.__pd = { ...global.__pd, status: upstream.status, ct: upstream.headers.get('content-type'), cl: upstream.headers.get('content-length') };
       res.writeHead(upstream.status, headers);
       if (!upstream.body) return res.end();
       const reader = upstream.body.getReader();
@@ -561,14 +579,15 @@ const server = http.createServer(async (req, res) => {
     }
     if (parts[0] === 'catalog' && parts[2]) {
       const catalogId = decodeURIComponent(parts[2]).replace(/\.json$/, '');
-      const kind = kindByCatalog[catalogId];
+      const catMatch = catalogId.match(/^iptv-(live|vod|series)-cat-(.+)$/);
+      const kind = catMatch ? catMatch[1] : kindByCatalog[catalogId];
       if (!kind) return sendJson(res, { metas: [] });
       const extra = parts[3] ? decodeURIComponent(parts[3]).replace(/\.json$/, '') : '';
       const extraParams = new URLSearchParams(extra);
       const search = (extraParams.get('search') || '').toLowerCase();
       const skip = Number(extraParams.get('skip') || 0);
       const genre = extraParams.get('genre') || '';
-      let items = await fetchList(cfg, kind);
+      let items = catMatch ? await fetchList(cfg, kind, catMatch[2]) : await fetchList(cfg, kind);
       if (genre) {
         const cats = await fetchCategories(cfg, kind);
         const cat = cats.find((c) => c.title === genre);
