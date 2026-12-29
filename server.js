@@ -149,12 +149,13 @@ async function getSession(cfg, force = false) {
   const key = configKey(cfg);
   const hit = sessions.get(key);
   if (!force && hit && Date.now() - hit.at < SESSION_MS) return hit;
-  let lastErr;
+  const errors = [];
   for (const endpoint of endpointCandidates(cfg.portal)) {
     try {
       const hs = await portalRequest(cfg, endpoint, {
         type: 'stb',
         action: 'handshake',
+        prehash: '',
         token: '',
       });
       const token = hs && hs.token;
@@ -191,13 +192,12 @@ async function getSession(cfg, force = false) {
       sessions.set(key, session);
       return session;
     } catch (err) {
-      lastErr = err;
+      let path = endpoint;
+      try { path = new URL(endpoint).pathname; } catch {}
+      errors.push(`${path}: ${err.message}`);
     }
   }
-  throw new Error(
-    'Could not connect to portal (check URL/MAC and that the subscription is active): ' +
-      (lastErr ? lastErr.message : 'unknown')
-  );
+  throw new Error('Could not connect to portal. ' + errors.join(' | '));
 }
 
 async function portalCall(cfg, params) {
