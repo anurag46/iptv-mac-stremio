@@ -115,7 +115,7 @@ async function portalRequest(cfg, endpoint, params, token) {
     'User-Agent': UA,
     'X-User-Agent': 'Model: MAG250; Link: WiFi',
     Accept: '*/*',
-    Cookie: `mac=${cfg.mac}; stb_lang=en; timezone=America/Toronto`,
+    Cookie: `mac=${encodeURIComponent(cfg.mac)}; stb_lang=en; timezone=America/Toronto`,
     Referer: cfg.portal.endsWith('/') ? cfg.portal : cfg.portal + '/',
   };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -152,12 +152,24 @@ async function getSession(cfg, force = false) {
   const errors = [];
   for (const endpoint of endpointCandidates(cfg.portal)) {
     try {
-      const hs = await portalRequest(cfg, endpoint, {
-        type: 'stb',
-        action: 'handshake',
-        prehash: '',
+      let hs;
+      try {
+        hs = await portalRequest(cfg, endpoint, {
+          type: 'stb',
+          action: 'handshake',
+          prehash: '',
         token: '',
-      });
+        });
+      } catch (e1) {
+        const genToken = crypto.randomBytes(16).toString('hex').toUpperCase();
+        const prehash = crypto.createHash('sha1').update(genToken).digest('hex');
+        hs = await portalRequest(cfg, endpoint, {
+          type: 'stb',
+          action: 'handshake',
+          token: genToken,
+          prehash,
+        });
+      }
       const token = hs && hs.token;
       if (!token) throw new Error('no token in handshake');
       // Profile call completes login on most portals; ignore failures.
