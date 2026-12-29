@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.1.5',
+  version: '1.2.0',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -29,6 +29,7 @@ const manifest = {
       type: 'tv',
       id: 'iptv-live',
       name: 'IPTV Live TV',
+      extraSupported: ['search', 'skip'],
       extra: [
         { name: 'search', isRequired: false },
         { name: 'skip', isRequired: false },
@@ -38,6 +39,7 @@ const manifest = {
       type: 'movie',
       id: 'iptv-vod',
       name: 'IPTV Movies (VOD)',
+      extraSupported: ['search', 'skip'],
       extra: [
         { name: 'search', isRequired: false },
         { name: 'skip', isRequired: false },
@@ -47,6 +49,7 @@ const manifest = {
       type: 'series',
       id: 'iptv-series',
       name: 'IPTV Series',
+      extraSupported: ['search', 'skip'],
       extra: [
         { name: 'search', isRequired: false },
         { name: 'skip', isRequired: false },
@@ -86,7 +89,8 @@ function normalizeConfig(obj) {
   const deviceId = obj.device_id ? String(obj.device_id).trim() : '';
   const deviceId2 = obj.device_id2 ? String(obj.device_id2).trim() : deviceId;
   const signature = obj.signature ? String(obj.signature).trim() : '';
-  return { portal, mac, sn, deviceId, deviceId2, signature };
+  const catalogs = Array.isArray(obj.catalogs) && obj.catalogs.length ? obj.catalogs : ['live','vod','series'];
+  return { portal, mac, sn, deviceId, deviceId2, signature, catalogs };
 }
 function configKey(cfg) {
   return crypto.createHash('sha256').update(cfg.portal + '|' + cfg.mac + '|' + (cfg.sn||'') + '|' + (cfg.deviceId||'')).digest('hex').slice(0, 16);
@@ -359,7 +363,8 @@ async function createStream(cfg, kind, item) {
     try { url = new URL(url, cfg.portal).toString(); } catch {}
   }
   if (!url) throw new Error('portal did not return a stream URL');
-  return { name: 'IPTV', title: item.name || 'Play', url };
+  return { name: 'IPTV', title: item.name || 'Play', url,
+    behaviorHints: { notWebReady: true, proxyHeaders: { request: { 'User-Agent': UA } } } };
 }
 
 // ---------- HTTP ----------
@@ -389,6 +394,10 @@ addon URL only — use a service you are authorized to use, and don't share your
 <label>Device ID (optional)</label><input id="device_id" placeholder="Device ID from your STB app">
 <label>Device ID 2 (optional, if different)</label><input id="device_id2" placeholder="Leave blank if same as Device ID">
 <label>Signature / SG (optional, from your STB app)</label><input id="signature" placeholder="Signature if your app shows one">
+<label>Catalogs to include</label>
+<label style="font-weight:400"><input type="checkbox" id="cat_live" checked style="width:auto"> Live TV</label>
+<label style="font-weight:400"><input type="checkbox" id="cat_vod" checked style="width:auto"> Movies (VOD)</label>
+<label style="font-weight:400"><input type="checkbox" id="cat_series" checked style="width:auto"> Series</label>
 <button id="install">Install in Stremio</button> <button id="copy" type="button">Copy manifest link</button> <button id="test" type="button">Test portal</button><p id="testresult"></p>
 <code id="link"></code>
 <script>
@@ -398,12 +407,15 @@ function build(){
   var did=document.getElementById('device_id').value.trim(); if(did)cfg.device_id=did;
   var did2=document.getElementById('device_id2').value.trim(); if(did2)cfg.device_id2=did2;
   var sig=document.getElementById('signature').value.trim(); if(sig)cfg.signature=sig;
+  cfg.catalogs=[]; if(document.getElementById('cat_live').checked)cfg.catalogs.push('live');
+  if(document.getElementById('cat_vod').checked)cfg.catalogs.push('vod');
+  if(document.getElementById('cat_series').checked)cfg.catalogs.push('series');
   var enc=encodeURIComponent(JSON.stringify(cfg));
   var manifest='https://${host}/'+enc+'/manifest.json';
   document.getElementById('link').textContent=manifest;
   return manifest;
 }
-document.querySelectorAll('input').forEach(function(i){i.addEventListener('input',build)});
+document.querySelectorAll('input').forEach(function(i){i.addEventListener('input',build);i.addEventListener('change',build)});
 document.getElementById('test').onclick=async function(){
   var out=document.getElementById('testresult');
   out.textContent='Testing portal connection...';
@@ -492,6 +504,8 @@ const server = http.createServer(async (req, res) => {
       if (!cfg) return sendJson(res, manifest);
       // Configured install: Stremio must not ask for configuration again.
       const { config, behaviorHints, ...rest } = manifest;
+      const kindById = { 'iptv-live': 'live', 'iptv-vod': 'vod', 'iptv-series': 'series' };
+      rest.catalogs = manifest.catalogs.filter((c) => cfg.catalogs.includes(kindById[c.id]));
       return sendJson(res, rest);
     }
 
