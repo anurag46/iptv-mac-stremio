@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.6.6',
+  version: '1.6.7',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -761,7 +761,7 @@ const server = http.createServer(async (req, res) => {
         if (cat) items = items.filter((it) => String(it.tv_genre_id || it.genre_id || it.category_id || '') === cat.id || (it.genres_str || '') === genre);
       }
       const metas = items
-        .filter((it) => !search || (it.name || '').toLowerCase().includes(search))
+        .filter((it) => !search || kind === 'live' ? (!search || (it.name || '').toLowerCase().includes(search)) : true)
         .slice(skip, skip + 100)
         .map((it) => toMeta(prov, kind, it));
       return sendJson(res, { metas });
