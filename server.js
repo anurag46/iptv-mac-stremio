@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.6.4',
+  version: '1.6.5',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -422,10 +422,17 @@ async function createStream(cfg, kind, item) {
       }
       for (const row of playRows) {
         const sv = Array.isArray(row.series) && row.series.length ? String(row.series[0]) : (row.series_number || row.episode_number || seriesVal);
-        for (const cmdTry of [row.cmd, row.url, row.cmd ? row.cmd.replace('/media/file_', '/media/') : '']) {
+        for (const cmdTry of [row.cmd]) {
           if (!cmdTry) continue;
           for (const fs of ['undefined']) {
-          const r = await portalCall(cfg, { type, action: 'create_link', cmd: cmdTry, series: sv, forced_storage: fs, disable_ad: '0', download: '0' }).catch(() => null);
+          const variants = [
+            { type, action: 'create_link', cmd: cmdTry, series: sv, forced_storage: fs, disable_ad: '0', download: '0' },
+            { type, action: 'create_link', cmd: cmdTry, series: sv, forced_storage: '', disable_ad: '0', download: '0', force_ch_link_check: '0' },
+            { type, action: 'create_link', cmd: cmdTry, series: String(row.id), forced_storage: fs, disable_ad: '0', download: '0' },
+            { type, action: 'create_link', cmd: cmdTry, movie_id: String(item.id), forced_storage: fs, disable_ad: '0', download: '0' },
+          ];
+          let r = null;
+          for (const v of variants) { r = await portalCall(cfg, v).catch(() => null); if (r && r.cmd) break; errs.push('v:' + String((r && r.error) || 'empty')); }
           if (r && r.cmd) { data = r; break; }
           errs.push('file:' + String((r && r.error) || 'empty'));
           if (data && data.cmd) break;
