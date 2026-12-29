@@ -1,0 +1,9 @@
+{
+  "name": "stremio-iptv-mac-addon",
+  "version": "1.0.0",
+  "description": "Stremio addon for Stalker/MAG IPTV portals (user-configured portal URL + MAC)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}

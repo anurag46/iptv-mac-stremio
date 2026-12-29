@@ -1,0 +1,420 @@
+// IPTV MAC Portal — Stremio addon for Stalker/MAG portals.
+// The user supplies their own portal URL + MAC address on the configure
+// page; the addon lists that portal's Live TV, VOD movies and series in
+// Stremio and resolves playable stream URLs via the portal's create_link.
+// Use only with a service/subscription you are authorized to use.
+// Portal/MAC are taken from the addon config URL per request and are
+// never stored or logged.
+
+const http = require('http');
+const crypto = require('crypto');
+
+const PORT = process.env.PORT || 7000;
+const UA =
+  'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) ' +
+  'MAG200 stbapp ver: 2 rev: 250 Safari/533.3';
+
+const manifest = {
+  id: 'community.iptv.macportal',
+  version: '1.0.0',
+  name: 'IPTV MAC Portal',
+  description:
+    'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
+    'Configure with your own portal URL and MAC address.',
+  resources: ['catalog', 'meta', 'stream'],
+  types: ['tv', 'movie', 'series'],
+  idPrefixes: ['iptv:'],
+  catalogs: [
+    {
+      type: 'tv',
+      id: 'iptv-live',
+      name: 'IPTV Live TV',
+      extra: [
+        { name: 'search', isRequired: false },
+        { name: 'skip', isRequired: false },
+      ],
+    },
+    {
+      type: 'movie',
+      id: 'iptv-vod',
+      name: 'IPTV Movies (VOD)',
+      extra: [
+        { name: 'search', isRequired: false },
+        { name: 'skip', isRequired: false },
+      ],
+    },
+    {
+      type: 'series',
+      id: 'iptv-series',
+      name: 'IPTV Series',
+      extra: [
+        { name: 'search', isRequired: false },
+        { name: 'skip', isRequired: false },
+      ],
+    },
+  ],
+  config: [
+    { key: 'portal', type: 'text', title: 'Portal URL (e.g. http://host:8080/c/)', required: true },
+    { key: 'mac', type: 'text', title: 'MAC address (e.g. 00:1A:79:XX:XX:XX)', required: true },
+  ],
+  behaviorHints: { configurable: true, configurationRequired: true },
+};
+
+// ---------- config ----------
+function parseConfig(segment) {
+  if (!segment) return null;
+  try {
+    const decoded = decodeURIComponent(segment);
+    const obj = JSON.parse(decoded);
+    if (obj && obj.portal && obj.mac) return normalizeConfig(obj);
+  } catch {}
+  try {
+    const obj = JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'));
+    if (obj && obj.portal && obj.mac) return normalizeConfig(obj);
+  } catch {}
+  return null;
+}
+function normalizeConfig(obj) {
+  let portal = String(obj.portal).trim();
+  if (!/^https?:\/\//i.test(portal)) portal = 'http://' + portal;
+  const mac = String(obj.mac).trim().toUpperCase().replace(/-/g, ':');
+  return { portal, mac };
+}
+function configKey(cfg) {
+  return crypto.createHash('sha256').update(cfg.portal + '|' + cfg.mac).digest('hex').slice(0, 16);
+}
+
+// ---------- Stalker portal client ----------
+function endpointCandidates(portal) {
+  const u = new URL(portal);
+  const path = u.pathname.replace(/\/+$/, '');
+  const candidates = [];
+  if (/\/stalker_portal\/c$/i.test(path) || /\/stalker_portal$/i.test(path)) {
+    candidates.push(`${u.origin}/stalker_portal/server/load.php`);
+  }
+  if (/\/c$/i.test(path)) {
+    const base = path.replace(/\/c$/i, '');
+    candidates.push(`${u.origin}${base}/portal.php`);
+    candidates.push(`${u.origin}${base}/server/load.php`);
+  }
+  candidates.push(`${u.origin}/portal.php`);
+  candidates.push(`${u.origin}/stalker_portal/server/load.php`);
+  candidates.push(`${u.origin}${path}/portal.php`);
+  return [...new Set(candidates)];
+}
+
+const sessions = new Map(); // key -> { endpoint, token, at }
+const listCache = new Map(); // key+kind -> { at, items }
+const SESSION_MS = 25 * 60 * 1000;
+const LIST_MS = 10 * 60 * 1000;
+
+async function portalRequest(cfg, endpoint, params, token) {
+  const url = `${endpoint}?${new URLSearchParams({ ...params, JsHttpRequest: '1-xml' })}`;
+  const headers = {
+    'User-Agent': UA,
+    'X-User-Agent': 'Model: MAG250; Link: WiFi',
+    Accept: '*/*',
+    Cookie: `mac=${cfg.mac}; stb_lang=en; timezone=America/Toronto`,
+    Referer: cfg.portal.endsWith('/') ? cfg.portal : cfg.portal + '/',
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(url, { headers, redirect: 'follow' });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`portal ${res.status}`);
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error('portal returned non-JSON (check portal URL)');
+  }
+  return data.js !== undefined ? data.js : data;
+}
+
+async function getSession(cfg, force = false) {
+  const key = configKey(cfg);
+  const hit = sessions.get(key);
+  if (!force && hit && Date.now() - hit.at < SESSION_MS) return hit;
+  let lastErr;
+  for (const endpoint of endpointCandidates(cfg.portal)) {
+    try {
+      const hs = await portalRequest(cfg, endpoint, {
+        type: 'stb',
+        action: 'handshake',
+        token: '',
+      });
+      const token = hs && hs.token;
+      if (!token) throw new Error('no token in handshake');
+      // Profile call completes login on most portals; ignore failures.
+      await portalRequest(
+        cfg,
+        endpoint,
+        {
+          type: 'stb',
+          action: 'get_profile',
+          hd: '1',
+          ver: 'ImageDescription: 0.2.18-r23-250; ImageDate: Fri Jan 15 15:20:44 EET 2016; PORTAL version: 5.6.1; API Version: JS API version: 328; STB API version: 134; Player Engine version: 0x566',
+          num_banks: '2',
+          sn: '',
+          stb_type: 'MAG250',
+          image_version: '218',
+          video_out: 'hdmi',
+          device_id: '',
+          device_id2: '',
+          signature: '',
+          auth_second_step: '0',
+          hw_version: '1.7-BD-00',
+          not_valid_token: '0',
+          metrics: JSON.stringify({ mac: cfg.mac, sn: '', model: 'MAG250', type: 'STB', uid: '' }),
+          hw_version_2: '1.7-BD-00',
+          timestamp: String(Math.floor(Date.now() / 1000)),
+          api_signature: '262',
+          prehash: '',
+        },
+        token
+      ).catch(() => {});
+      const session = { endpoint, token, at: Date.now() };
+      sessions.set(key, session);
+      return session;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw new Error(
+    'Could not connect to portal (check URL/MAC and that the subscription is active): ' +
+      (lastErr ? lastErr.message : 'unknown')
+  );
+}
+
+async function portalCall(cfg, params) {
+  let session = await getSession(cfg);
+  try {
+    return await portalRequest(cfg, session.endpoint, params, session.token);
+  } catch (err) {
+    // Token may have expired: re-handshake once.
+    session = await getSession(cfg, true);
+    return portalRequest(cfg, session.endpoint, params, session.token);
+  }
+}
+
+function asArray(data) {
+  if (Array.isArray(data)) return data;
+  if (data && Array.isArray(data.data)) return data.data;
+  if (data && typeof data === 'object') return Object.values(data).filter((v) => v && typeof v === 'object');
+  return [];
+}
+
+async function fetchList(cfg, kind) {
+  const key = configKey(cfg) + ':' + kind;
+  const hit = listCache.get(key);
+  if (hit && Date.now() - hit.at < LIST_MS) return hit.items;
+  let items = [];
+  if (kind === 'live') {
+    const data = await portalCall(cfg, { type: 'itv', action: 'get_all_channels' });
+    items = asArray(data);
+  } else {
+    const type = kind === 'vod' ? 'vod' : 'series';
+    // Page through ordered list (14 per page on most portals).
+    for (let page = 1; page <= 30; page++) {
+      const data = await portalCall(cfg, {
+        type,
+        action: 'get_ordered_list',
+        category: '*',
+        sortby: 'added',
+        hd: '0',
+        not_ended: '0',
+        p: String(page),
+      });
+      const batch = asArray(data);
+      if (!batch.length) break;
+      items.push(...batch);
+      const total = data && data.total_items ? Number(data.total_items) : items.length;
+      if (items.length >= total) break;
+    }
+  }
+  listCache.set(key, { at: Date.now(), items });
+  return items;
+}
+
+function logoUrl(cfg, logo) {
+  if (!logo) return undefined;
+  if (/^https?:\/\//i.test(logo)) return logo;
+  try {
+    const u = new URL(cfg.portal);
+    return `${u.origin}/misc/logos/320/${logo}`;
+  } catch {
+    return undefined;
+  }
+}
+
+function toMeta(cfg, kind, item) {
+  const type = kind === 'live' ? 'tv' : kind === 'vod' ? 'movie' : 'series';
+  const name = item.name || item.title || 'Unknown';
+  return {
+    id: `iptv:${kind}:${item.id}`,
+    type,
+    name: kind === 'live' && item.number ? `${item.number}. ${name}` : name,
+    poster: logoUrl(cfg, item.logo || item.screenshot_uri || item.cover),
+    posterShape: kind === 'live' ? 'square' : 'poster',
+    description: item.description || undefined,
+    releaseInfo: item.year ? String(item.year) : undefined,
+    genres: item.genres_str ? [item.genres_str] : undefined,
+  };
+}
+
+async function findItem(cfg, kind, id) {
+  const items = await fetchList(cfg, kind);
+  return items.find((it) => String(it.id) === String(id));
+}
+
+async function createStream(cfg, kind, item) {
+  const type = kind === 'live' ? 'itv' : kind;
+  const data = await portalCall(cfg, {
+    type,
+    action: 'create_link',
+    cmd: item.cmd || '',
+    series: '',
+    forced_storage: 'undefined',
+    disable_ad: '0',
+    download: '0',
+  });
+  let cmd = (data && data.cmd) || '';
+  // cmd is usually "ffmpeg http://..." or "auto http://..."
+  const m = cmd.match(/https?:\/\/\S+/);
+  const url = m ? m[0] : cmd.trim();
+  if (!url) throw new Error('portal did not return a stream URL');
+  return {
+    name: 'IPTV',
+    title: item.name || 'Play',
+    url,
+    behaviorHints: {
+      notWebReady: true,
+      proxyHeaders: { request: { 'User-Agent': UA } },
+    },
+  };
+}
+
+// ---------- HTTP ----------
+function sendJson(res, obj, status = 200) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'no-store',
+  });
+  res.end(JSON.stringify(obj));
+}
+
+function configurePage(host) {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IPTV MAC Portal — Configure</title>
+<style>body{font-family:system-ui,sans-serif;max-width:520px;margin:40px auto;padding:0 16px}
+label{display:block;margin:16px 0 6px;font-weight:600}input{width:100%;padding:10px;font-size:16px;box-sizing:border-box}
+button{margin-top:20px;padding:12px 20px;font-size:16px;cursor:pointer}
+code{word-break:break-all;display:block;margin-top:16px;background:#f4f4f4;padding:12px}</style></head>
+<body><h1>IPTV MAC Portal</h1>
+<p>Enter your own Stalker/MAG portal details. They are encoded into your personal
+addon URL only — use a service you are authorized to use, and don't share your install link.</p>
+<label>Portal URL</label><input id="portal" placeholder="http://host:8080/c/">
+<label>MAC address</label><input id="mac" placeholder="00:1A:79:XX:XX:XX">
+<button id="install">Install in Stremio</button>
+<code id="link"></code>
+<script>
+function build(){
+  var cfg={portal:document.getElementById('portal').value.trim(),
+           mac:document.getElementById('mac').value.trim()};
+  var enc=encodeURIComponent(JSON.stringify(cfg));
+  var manifest='https://${host}/'+enc+'/manifest.json';
+  document.getElementById('link').textContent=manifest;
+  return manifest;
+}
+document.querySelectorAll('input').forEach(function(i){i.addEventListener('input',build)});
+document.getElementById('install').onclick=function(){
+  var m=build();
+  window.location='stremio://'+m.replace(/^https?:\\/\\//,'');
+};
+build();
+</script></body></html>`;
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, `http://${req.headers.host}`);
+    let parts = url.pathname.split('/').filter(Boolean);
+    let cfg = null;
+    if (parts.length && parts[0] !== 'manifest.json' && parts[0] !== 'configure' && parts[0] !== 'health') {
+      cfg = parseConfig(parts[0]);
+      if (cfg) parts = parts.slice(1);
+    }
+
+    if (url.pathname === '/' || parts[0] === 'configure') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(configurePage(req.headers.host));
+    }
+    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name });
+    if (parts[0] === 'manifest.json') return sendJson(res, manifest);
+
+    if (!cfg) {
+      return sendJson(
+        res,
+        { error: 'Addon not configured. Open /configure and enter your portal URL and MAC address.' },
+        400
+      );
+    }
+
+    const kindByCatalog = { 'iptv-live': 'live', 'iptv-vod': 'vod', 'iptv-series': 'series' };
+
+    if (parts[0] === 'catalog' && parts[2]) {
+      const catalogId = decodeURIComponent(parts[2]).replace(/\.json$/, '');
+      const kind = kindByCatalog[catalogId];
+      if (!kind) return sendJson(res, { metas: [] });
+      const extra = parts[3] ? decodeURIComponent(parts[3]).replace(/\.json$/, '') : '';
+      const extraParams = new URLSearchParams(extra);
+      const search = (extraParams.get('search') || '').toLowerCase();
+      const skip = Number(extraParams.get('skip') || 0);
+      const items = await fetchList(cfg, kind);
+      const metas = items
+        .filter((it) => !search || (it.name || '').toLowerCase().includes(search))
+        .slice(skip, skip + 100)
+        .map((it) => toMeta(cfg, kind, it));
+      return sendJson(res, { metas });
+    }
+
+    if ((parts[0] === 'meta' || parts[0] === 'stream') && parts[2]) {
+      const id = decodeURIComponent(parts[2]).replace(/\.json$/, '');
+      const m = id.match(/^iptv:(live|vod|series):(.+)$/);
+      if (!m) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [] });
+      const [, kind, itemId] = m;
+      const item = await findItem(cfg, kind, itemId);
+      if (!item) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [] });
+      if (parts[0] === 'meta') {
+        const meta = toMeta(cfg, kind, item);
+        if (kind === 'series') {
+          meta.videos = [
+            {
+              id,
+              title: item.name || 'Play',
+              season: 1,
+              episode: 1,
+              released: new Date().toISOString(),
+            },
+          ];
+        }
+        return sendJson(res, { meta });
+      }
+      const stream = await createStream(cfg, kind, item);
+      return sendJson(res, { streams: [stream] });
+    }
+
+    return sendJson(res, { error: 'not found' }, 404);
+  } catch (err) {
+    console.error('request failed:', err.message);
+    return sendJson(res, { error: String((err && err.message) || err) }, 500);
+  }
+});
+
+if (require.main === module) {
+  server.listen(PORT, () => {
+    console.log(`IPTV MAC Portal addon listening on http://127.0.0.1:${PORT}/configure`);
+  });
+}
+module.exports = { parseConfig, endpointCandidates };
