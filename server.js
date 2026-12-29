@@ -181,44 +181,31 @@ async function getSession(cfg, force = false) {
       }
       const token = hs && hs.token;
       if (!token) throw new Error('no token in handshake');
-      // Identity values are only sent when the user provides them from
-      // their STB app; fabricated hashes cause "Not valid hash" blocks.
       const sn = cfg.sn || '';
       const deviceId = cfg.deviceId || '';
       const deviceId2 = cfg.deviceId2 || deviceId;
       const signature = cfg.signature || '';
-      // Profile call completes login on most portals; ignore failures.
-      const profile = await portalRequest(
-        cfg,
-        endpoint,
-        {
-          type: 'stb',
-          action: 'get_profile',
-          hd: '1',
-          ver: 'ImageDescription: 0.2.18-r23-250; ImageDate: Fri Jan 15 15:20:44 EET 2016; PORTAL version: 5.6.1; API Version: JS API version: 328; STB API version: 134; Player Engine version: 0x566',
-          num_banks: '2',
-          sn,
-          stb_type: 'MAG250',
-          image_version: '218',
-          video_out: 'hdmi',
-          device_id: deviceId,
-          device_id2: deviceId2,
-          signature,
-          auth_second_step: '0',
-          hw_version: '1.7-BD-00',
-          not_valid_token: '0',
-          metrics: JSON.stringify({ mac: cfg.mac, sn, model: 'MAG250', type: 'STB', uid: deviceId }),
-          hw_version_2: '1.7-BD-00',
-          timestamp: String(Math.floor(Date.now() / 1000)),
-          api_signature: '262',
-          prehash: '',
-        },
-        token,
-        true
-      ).catch((e) => ({ profileError: e.message }));
-      if (profile && profile.profileError) throw new Error(`get_profile: ${profile.profileError}`);
-      if (profile && profile.status === 1) throw new Error(`get_profile blocked: ${profile.msg || profile.block_msg || 'status 1'}`);
-      if (profile && profile.status === 2) throw new Error('get_profile: login/password required (status 2)');
+      const ver = 'ImageDescription: 0.2.18-r23-250; ImageDate: Fri Jan 15 15:20:44 EET 2016; PORTAL version: 5.6.1; API Version: JS API version: 328; STB API version: 134; Player Engine version: 0x566';
+      // Many portals work with URL+MAC only; extra identity/hash params
+      // trigger "Not valid hash". Try minimal first, identity second.
+      const variants = [
+        { type: 'stb', action: 'get_profile', hd: '1', ver, num_banks: '2', stb_type: 'MAG250', auth_second_step: '0' },
+      ];
+      if (sn || deviceId || signature) {
+        variants.push({ type: 'stb', action: 'get_profile', hd: '1', ver, num_banks: '2', sn, stb_type: 'MAG250', image_version: '218', video_out: 'hdmi', device_id: deviceId, device_id2: deviceId2, signature, auth_second_step: '0', hw_version: '1.7-BD-00', hw_version_2: '1.7-BD-00' });
+      }
+      let profile = null;
+      let lastProfileError = '';
+      for (const params of variants) {
+        try {
+          const pr = await portalRequest(cfg, endpoint, params, token, true);
+          if (pr && pr.status === 1) { lastProfileError = `blocked: ${pr.msg || pr.block_msg || 'status 1'}`; continue; }
+          if (pr && pr.status === 2) { lastProfileError = 'login/password required (status 2)'; continue; }
+          profile = pr;
+          break;
+        } catch (e) { lastProfileError = e.message; }
+      }
+      if (!profile) profile = { profileError: lastProfileError || 'get_profile failed' };
       const session = { endpoint, token, at: Date.now(), profile };
       sessions.set(key, session);
       return session;
