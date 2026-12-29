@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.4.0',
+  version: '1.5.0',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -93,7 +93,8 @@ function normalizeConfig(obj) {
   const deviceId2 = obj.device_id2 ? String(obj.device_id2).trim() : deviceId;
   const signature = obj.signature ? String(obj.signature).trim() : '';
   const catalogs = Array.isArray(obj.catalogs) && obj.catalogs.length ? obj.catalogs : ['live','vod','series'];
-  return { portal, mac, sn, deviceId, deviceId2, signature, catalogs };
+  const includeCats = Array.isArray(obj.includeCats) ? obj.includeCats : null;
+  return { portal, mac, sn, deviceId, deviceId2, signature, catalogs, includeCats };
 }
 function configKey(cfg) {
   return crypto.createHash('sha256').update(cfg.portal + '|' + cfg.mac + '|' + (cfg.sn||'') + '|' + (cfg.deviceId||'')).digest('hex').slice(0, 16);
@@ -382,6 +383,7 @@ async function createStream(cfg, kind, item) {
     disable_ad: '0',
     download: '0',
   });
+  global.__cl = { keys: data ? Object.keys(data).join(',') : 'null', cmdShape: data && data.cmd ? String(data.cmd).slice(0, 30).replace(/\/\/[^/]+/, '//HOST') : '', itemCmdShape: item.cmd ? String(item.cmd).slice(0,30).replace(/\/\/[^/]+/, '//HOST') : '' };
   let cmd = (data && data.cmd) || item.cmd || '';
   // cmd is usually "ffmpeg http://..." or "auto http://..."
   const m = cmd.match(/https?:\/\/\S+/);
@@ -425,6 +427,7 @@ addon URL only — use a service you are authorized to use, and don't share your
 <label style="font-weight:400"><input type="checkbox" id="cat_live" checked style="width:auto"> Live TV</label>
 <label style="font-weight:400"><input type="checkbox" id="cat_vod" checked style="width:auto"> Movies (VOD)</label>
 <label style="font-weight:400"><input type="checkbox" id="cat_series" checked style="width:auto"> Series</label>
+<button id="loadcats" type="button">Load categories to filter</button><div id="cats"></div>
 <button id="install">Install in Stremio</button> <button id="copy" type="button">Copy manifest link</button> <button id="test" type="button">Test portal</button><p id="testresult"></p>
 <code id="link"></code>
 <script>
@@ -434,6 +437,8 @@ function build(){
   var did=document.getElementById('device_id').value.trim(); if(did)cfg.device_id=did;
   var did2=document.getElementById('device_id2').value.trim(); if(did2)cfg.device_id2=did2;
   var sig=document.getElementById('signature').value.trim(); if(sig)cfg.signature=sig;
+  var picks=document.querySelectorAll('.catpick');
+  if(picks.length){cfg.includeCats=[];picks.forEach(function(i){if(i.checked)cfg.includeCats.push(i.value)});}
   cfg.catalogs=[]; if(document.getElementById('cat_live').checked)cfg.catalogs.push('live');
   if(document.getElementById('cat_vod').checked)cfg.catalogs.push('vod');
   if(document.getElementById('cat_series').checked)cfg.catalogs.push('series');
@@ -443,6 +448,23 @@ function build(){
   return manifest;
 }
 document.querySelectorAll('input').forEach(function(i){i.addEventListener('input',build);i.addEventListener('change',build)});
+document.getElementById('loadcats').onclick=async function(){
+  var out=document.getElementById('cats'); out.textContent='Loading categories...';
+  try{
+    var m=build(); var r=await fetch(m.replace(/manifest\.json$/,'categories')); var d=await r.json();
+    out.innerHTML='';
+    for(var kind of ['live','vod','series']){
+      var h=document.createElement('div'); h.innerHTML='<b>'+kind+'</b>'; out.appendChild(h);
+      for(var c of (d.categories[kind]||[])){
+        var l=document.createElement('label'); l.style.fontWeight='400';
+        l.innerHTML='<input type="checkbox" class="catpick" value="'+kind+':'+c.id+'" checked style="width:auto"> '+c.title;
+        out.appendChild(l);
+      }
+    }
+    document.querySelectorAll('.catpick').forEach(function(i){i.addEventListener('change',build)});
+    build();
+  }catch(e){out.textContent='Failed: '+e.message;}
+};
 document.getElementById('test').onclick=async function(){
   var out=document.getElementById('testresult');
   out.textContent='Testing portal connection...';
@@ -481,8 +503,14 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(configurePage(req.headers.host));
     }
-    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name, last: lastReqs.slice(-10), streamDiag: global.__sd || null, playDiag: global.__pd || null, catDiag: global.__cd || null });
+    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name, last: lastReqs.slice(-10), streamDiag: global.__sd || null, playDiag: global.__pd || null, catDiag: global.__cd || null, clDiag: global.__cl || null });
     lastReqs.push(parts.slice(0, 3).join('/').slice(0, 80));
+    if (parts[0] === 'categories') {
+      if (!cfg) return sendJson(res, { ok: false }, 400);
+      const out = {};
+      for (const kind of ['live','vod','series']) out[kind] = await fetchCategories(cfg, kind);
+      return sendJson(res, { ok: true, categories: out });
+    }
     if (parts[0] === 'test') {
       if (!cfg) return sendJson(res, { ok: false, error: 'missing portal/MAC' }, 400);
       try {
@@ -539,7 +567,7 @@ const server = http.createServer(async (req, res) => {
         const cats = await fetchCategories(cfg, kind);
         const g = c.extra.find((e) => e.name === 'genre');
         if (g) g.options = cats.map((x) => x.title);
-        for (const cat of cats.slice(0, 40)) {
+        for (const cat of cats.filter((x) => !cfg.includeCats || cfg.includeCats.includes(kind + ':' + x.id)).slice(0, 60)) {
           extraCatalogs.push({ type: c.type, id: `iptv-${kind}-cat-${cat.id}`, name: `${c.name} - ${cat.title}`,
             extraSupported: ['search', 'skip'], extra: [{ name: 'search', isRequired: false }, { name: 'skip', isRequired: false }] });
         }
