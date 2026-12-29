@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.6.3',
+  version: '1.6.4',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -393,7 +393,7 @@ async function createStream(cfg, kind, item) {
     { type, action: 'create_link', cmd: item.cmd || '', series: seriesVal },
   ];
   let data = null; const errs = [];
-  for (const a of attempts) {
+  for (const a of (kind === 'vod' ? [] : attempts)) {
     const r = await portalCall(cfg, a).catch((e) => ({ error: e.message }));
     if (r && r.cmd) { data = r; break; }
     errs.push(String((r && r.error) || 'empty'));
@@ -424,7 +424,7 @@ async function createStream(cfg, kind, item) {
         const sv = Array.isArray(row.series) && row.series.length ? String(row.series[0]) : (row.series_number || row.episode_number || seriesVal);
         for (const cmdTry of [row.cmd, row.url, row.cmd ? row.cmd.replace('/media/file_', '/media/') : '']) {
           if (!cmdTry) continue;
-          for (const fs of ['undefined', String(row.storage_id || ''), '0']) {
+          for (const fs of ['undefined']) {
           const r = await portalCall(cfg, { type, action: 'create_link', cmd: cmdTry, series: sv, forced_storage: fs, disable_ad: '0', download: '0' }).catch(() => null);
           if (r && r.cmd) { data = r; break; }
           errs.push('file:' + String((r && r.error) || 'empty'));
