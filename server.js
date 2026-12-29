@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.6.2',
+  version: '1.6.3',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -664,6 +664,34 @@ const server = http.createServer(async (req, res) => {
 
     const kindByCatalog = { 'iptv-live': 'live', 'iptv-vod': 'vod', 'iptv-series': 'series' };
 
+    if (parts[0] === 'seg') {
+      const target = url.searchParams.get('u');
+      if (!target) { res.writeHead(400); return res.end(); }
+      const upstream = await fetch(target, { headers: { 'User-Agent': UA, ...(req.headers.range ? { Range: req.headers.range } : {}) }, redirect: 'follow' });
+      const ct = upstream.headers.get('content-type') || '';
+      const cfgSeg = url.pathname.split('/').filter(Boolean)[0];
+      if (/mpegurl/i.test(ct) || /\.m3u8(\?|$)/i.test(target)) {
+        let text = await upstream.text();
+        text = text.split('\n').map((line) => {
+          const t = line.trim();
+          if (!t) return line;
+          if (t.startsWith('#')) {
+            return line.replace(/URI="([^"]+)"/g, (m, u) => `URI="https://${req.headers.host}/${cfgSeg}/seg?u=${encodeURIComponent(new URL(u, target).toString())}"`);
+          }
+          return `https://${req.headers.host}/${cfgSeg}/seg?u=${encodeURIComponent(new URL(t, target).toString())}`;
+        }).join('\n');
+        res.writeHead(upstream.status, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Access-Control-Allow-Origin': '*' });
+        return res.end(text);
+      }
+      const headers = { 'Access-Control-Allow-Origin': '*' };
+      for (const h of ['content-type','content-length','content-range','accept-ranges']) { const v = upstream.headers.get(h); if (v) headers[h] = v; }
+      res.writeHead(upstream.status, headers);
+      if (!upstream.body) return res.end();
+      const reader = upstream.body.getReader();
+      req.on('close', () => reader.cancel().catch(() => {}));
+      for (;;) { const { done, value } = await reader.read(); if (done) break; res.write(Buffer.from(value)); }
+      return res.end();
+    }
     if (parts[0] === 'play' && parts[1] && parts[2]) {
       const kind = parts[1];
       const prov = cfg.providers[Number(url.searchParams.get('p') || 0)] || cfg;
@@ -677,6 +705,18 @@ const server = http.createServer(async (req, res) => {
         const v = upstream.headers.get(h); if (v) headers[h] = v;
       }
       global.__pd = { ...global.__pd, status: upstream.status, ct: upstream.headers.get('content-type'), cl: upstream.headers.get('content-length') };
+      if (/mpegurl/i.test(headers['content-type'] || '')) {
+        let text = await upstream.text();
+        const cfgSeg = url.pathname.split('/').filter(Boolean)[0];
+        text = text.split('\n').map((line) => {
+          const t = line.trim();
+          if (!t) return line;
+          if (t.startsWith('#')) return line.replace(/URI="([^"]+)"/g, (m, u) => `URI="https://${req.headers.host}/${cfgSeg}/seg?u=${encodeURIComponent(new URL(u, stream.url).toString())}"`);
+          return `https://${req.headers.host}/${cfgSeg}/seg?u=${encodeURIComponent(new URL(t, stream.url).toString())}`;
+        }).join('\n');
+        res.writeHead(upstream.status, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Access-Control-Allow-Origin': '*' });
+        return res.end(text);
+      }
       res.writeHead(upstream.status, headers);
       if (!upstream.body) return res.end();
       const reader = upstream.body.getReader();
