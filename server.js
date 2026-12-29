@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.6.1',
+  version: '1.6.2',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -407,7 +407,7 @@ async function createStream(cfg, kind, item) {
     try {
       const files = await portalCall(cfg, { type, action: 'get_ordered_list', movie_id: String(item.id), category: '*', sortby: 'added', hd: '0', not_ended: '0', p: '1' });
       const rows = asArray(files);
-      global.__filesDiag = { n: rows.length, keys: rows[0] ? Object.keys(rows[0]).join(',') : '', cmdShape: rows[0] && rows[0].cmd ? String(rows[0].cmd).slice(0,30) : '', urlShape: rows[0] && rows[0].url ? String(rows[0].url).slice(0,40).replace(/\/\/[^/]+/, '//HOST') : '', protocol: rows[0] ? rows[0].protocol : '', tmp: rows[0] ? rows[0].tmp_link_type : '' };
+      global.__filesDiag = { n: rows.length, keys: rows[0] ? Object.keys(rows[0]).join(',') : '', cmdShape: rows[0] && rows[0].cmd ? String(rows[0].cmd).slice(0,30) : '', urlShape: rows[0] && rows[0].url ? String(rows[0].url).slice(0,40).replace(/\/\/[^/]+/, '//HOST') : '', protocol: rows[0] ? rows[0].protocol : '', tmp: rows[0] ? rows[0].tmp_link_type : '', fstorage: rows[0] ? rows[0].storage_id : '', fstatus: rows[0] ? rows[0].status : '', faccessed: rows[0] ? rows[0].accessed : '' };
       let playRows = rows;
       if (rows.length && rows[0].is_season) {
         const eps = await portalCall(cfg, { type, action: 'get_ordered_list', movie_id: String(item.id), season_id: String(rows[0].id), category: '*', sortby: 'added', hd: '0', not_ended: '0', p: '1' }).catch(() => null);
@@ -424,9 +424,13 @@ async function createStream(cfg, kind, item) {
         const sv = Array.isArray(row.series) && row.series.length ? String(row.series[0]) : (row.series_number || row.episode_number || seriesVal);
         for (const cmdTry of [row.cmd, row.url, row.cmd ? row.cmd.replace('/media/file_', '/media/') : '']) {
           if (!cmdTry) continue;
-          const r = await portalCall(cfg, { type, action: 'create_link', cmd: cmdTry, series: sv, forced_storage: 'undefined', disable_ad: '0', download: '0' }).catch(() => null);
+          for (const fs of ['undefined', String(row.storage_id || ''), '0']) {
+          const r = await portalCall(cfg, { type, action: 'create_link', cmd: cmdTry, series: sv, forced_storage: fs, disable_ad: '0', download: '0' }).catch(() => null);
           if (r && r.cmd) { data = r; break; }
           errs.push('file:' + String((r && r.error) || 'empty'));
+          if (data && data.cmd) break;
+          }
+          if (data && data.cmd) break;
         }
         if (data && data.cmd) break;
       }
