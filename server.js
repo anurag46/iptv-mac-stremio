@@ -118,7 +118,10 @@ async function portalRequest(cfg, endpoint, params, token) {
     Cookie: `mac=${encodeURIComponent(cfg.mac)}; stb_lang=en; timezone=America/Toronto`,
     Referer: cfg.portal.endsWith('/') ? cfg.portal : cfg.portal + '/',
   };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+    headers.Cookie += `; token=${token}`;
+  }
   const res = await fetch(url, { headers, redirect: 'follow' });
   const text = await res.text();
   if (!res.ok) throw new Error(`portal HTTP ${res.status}`);
@@ -172,6 +175,9 @@ async function getSession(cfg, force = false) {
       }
       const token = hs && hs.token;
       if (!token) throw new Error('no token in handshake');
+      const sn = crypto.createHash('md5').update(cfg.mac).digest('hex').slice(0, 13).toUpperCase();
+      const deviceId = crypto.createHash('sha256').update(cfg.mac).digest('hex').toUpperCase();
+      const signature = crypto.createHash('sha256').update(sn + cfg.mac + deviceId + deviceId).digest('hex').toUpperCase();
       // Profile call completes login on most portals; ignore failures.
       await portalRequest(
         cfg,
@@ -182,17 +188,17 @@ async function getSession(cfg, force = false) {
           hd: '1',
           ver: 'ImageDescription: 0.2.18-r23-250; ImageDate: Fri Jan 15 15:20:44 EET 2016; PORTAL version: 5.6.1; API Version: JS API version: 328; STB API version: 134; Player Engine version: 0x566',
           num_banks: '2',
-          sn: '',
+          sn,
           stb_type: 'MAG250',
           image_version: '218',
           video_out: 'hdmi',
-          device_id: '',
-          device_id2: '',
-          signature: '',
+          device_id: deviceId,
+          device_id2: deviceId,
+          signature,
           auth_second_step: '0',
           hw_version: '1.7-BD-00',
           not_valid_token: '0',
-          metrics: JSON.stringify({ mac: cfg.mac, sn: '', model: 'MAG250', type: 'STB', uid: '' }),
+          metrics: JSON.stringify({ mac: cfg.mac, sn, model: 'MAG250', type: 'STB', uid: deviceId }),
           hw_version_2: '1.7-BD-00',
           timestamp: String(Math.floor(Date.now() / 1000)),
           api_signature: '262',
