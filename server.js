@@ -446,7 +446,17 @@ const server = http.createServer(async (req, res) => {
           const items = await fetchList(cfg, 'live');
           return sendJson(res, { ok: true, channels: items.length, detail: profInfo });
         } catch (err) {
-          return sendJson(res, { ok: false, error: `${profInfo} | ${err.message}` });
+          const probes = [];
+          for (const [name, params] of [
+            ['genres', { type: 'itv', action: 'get_genres' }],
+            ['events', { type: 'watchdog', action: 'get_events', cur_play_type: '0', event_active_id: '0' }],
+            ['localization', { type: 'stb', action: 'get_localization' }],
+            ['account', { type: 'account_info', action: 'get_main_info' }],
+          ]) {
+            try { await portalCall(cfg, params); probes.push(name + '=ok'); }
+            catch (e) { probes.push(name + '=' + (/Authorization failed/.test(e.message) ? 'auth-failed' : e.message.slice(0, 40))); }
+          }
+          return sendJson(res, { ok: false, error: `${profInfo} | probes: ${probes.join(', ')} | ${err.message}` });
         }
       } catch (err) {
         return sendJson(res, { ok: false, error: err.message });
