@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.2.0',
+  version: '1.3.0',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -29,30 +29,33 @@ const manifest = {
       type: 'tv',
       id: 'iptv-live',
       name: 'IPTV Live TV',
-      extraSupported: ['search', 'skip'],
+      extraSupported: ['search', 'skip', 'genre'],
       extra: [
         { name: 'search', isRequired: false },
         { name: 'skip', isRequired: false },
+        { name: 'genre', isRequired: false, options: [] },
       ],
     },
     {
       type: 'movie',
       id: 'iptv-vod',
       name: 'IPTV Movies (VOD)',
-      extraSupported: ['search', 'skip'],
+      extraSupported: ['search', 'skip', 'genre'],
       extra: [
         { name: 'search', isRequired: false },
         { name: 'skip', isRequired: false },
+        { name: 'genre', isRequired: false, options: [] },
       ],
     },
     {
       type: 'series',
       id: 'iptv-series',
       name: 'IPTV Series',
-      extraSupported: ['search', 'skip'],
+      extraSupported: ['search', 'skip', 'genre'],
       extra: [
         { name: 'search', isRequired: false },
         { name: 'skip', isRequired: false },
+        { name: 'genre', isRequired: false, options: [] },
       ],
     },
   ],
@@ -339,6 +342,21 @@ function toMeta(cfg, kind, item) {
   };
 }
 
+const catCache = new Map();
+async function fetchCategories(cfg, kind) {
+  const key = configKey(cfg) + ':' + kind + ':cats';
+  const hit = catCache.get(key);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.items;
+  let items = [];
+  try {
+    const type = kind === 'live' ? 'itv' : kind;
+    const action = kind === 'live' ? 'get_genres' : 'get_categories';
+    const data = await portalCall(cfg, { type, action });
+    items = asArray(data).map((c) => ({ id: String(c.id), title: c.title || c.name || String(c.id) })).filter((c) => c.title && c.id !== '*');
+  } catch {}
+  catCache.set(key, { at: Date.now(), items });
+  return items;
+}
 async function findItem(cfg, kind, id) {
   const items = await fetchList(cfg, kind);
   return items.find((it) => String(it.id) === String(id));
@@ -505,7 +523,12 @@ const server = http.createServer(async (req, res) => {
       // Configured install: Stremio must not ask for configuration again.
       const { config, behaviorHints, ...rest } = manifest;
       const kindById = { 'iptv-live': 'live', 'iptv-vod': 'vod', 'iptv-series': 'series' };
-      rest.catalogs = manifest.catalogs.filter((c) => cfg.catalogs.includes(kindById[c.id]));
+      rest.catalogs = JSON.parse(JSON.stringify(manifest.catalogs.filter((c) => cfg.catalogs.includes(kindById[c.id]))));
+      for (const c of rest.catalogs) {
+        const cats = await fetchCategories(cfg, kindById[c.id]);
+        const g = c.extra.find((e) => e.name === 'genre');
+        if (g) g.options = cats.map((x) => x.title);
+      }
       return sendJson(res, rest);
     }
 
@@ -519,6 +542,23 @@ const server = http.createServer(async (req, res) => {
 
     const kindByCatalog = { 'iptv-live': 'live', 'iptv-vod': 'vod', 'iptv-series': 'series' };
 
+    if (parts[0] === 'play' && parts[1] && parts[2]) {
+      const kind = parts[1];
+      const item = await findItem(cfg, kind, decodeURIComponent(parts[2]));
+      if (!item) { res.writeHead(404); return res.end('not found'); }
+      const stream = await createStream(cfg, kind, item);
+      const upstream = await fetch(stream.url, { headers: { 'User-Agent': UA, ...(req.headers.range ? { Range: req.headers.range } : {}) }, redirect: 'follow' });
+      const headers = { 'Access-Control-Allow-Origin': '*' };
+      for (const h of ['content-type','content-length','content-range','accept-ranges']) {
+        const v = upstream.headers.get(h); if (v) headers[h] = v;
+      }
+      res.writeHead(upstream.status, headers);
+      if (!upstream.body) return res.end();
+      const reader = upstream.body.getReader();
+      req.on('close', () => reader.cancel().catch(() => {}));
+      for (;;) { const { done, value } = await reader.read(); if (done) break; res.write(Buffer.from(value)); }
+      return res.end();
+    }
     if (parts[0] === 'catalog' && parts[2]) {
       const catalogId = decodeURIComponent(parts[2]).replace(/\.json$/, '');
       const kind = kindByCatalog[catalogId];
@@ -527,7 +567,13 @@ const server = http.createServer(async (req, res) => {
       const extraParams = new URLSearchParams(extra);
       const search = (extraParams.get('search') || '').toLowerCase();
       const skip = Number(extraParams.get('skip') || 0);
-      const items = await fetchList(cfg, kind);
+      const genre = extraParams.get('genre') || '';
+      let items = await fetchList(cfg, kind);
+      if (genre) {
+        const cats = await fetchCategories(cfg, kind);
+        const cat = cats.find((c) => c.title === genre);
+        if (cat) items = items.filter((it) => String(it.tv_genre_id || it.genre_id || it.category_id || '') === cat.id || (it.genres_str || '') === genre);
+      }
       const metas = items
         .filter((it) => !search || (it.name || '').toLowerCase().includes(search))
         .slice(skip, skip + 100)
@@ -557,9 +603,10 @@ const server = http.createServer(async (req, res) => {
         }
         return sendJson(res, { meta });
       }
-      const stream = await createStream(cfg, kind, item);
-      global.__sd = { ok: true, scheme: stream.url.split(':')[0], len: stream.url.length, hasSpace: /\s/.test(stream.url), titleLen: (stream.title||'').length };
-      return sendJson(res, { streams: [stream] });
+      const direct = await createStream(cfg, kind, item);
+      const cfgSeg = url.pathname.split('/').filter(Boolean)[0];
+      const proxied = { name: 'IPTV', title: direct.title, url: `https://${req.headers.host}/${cfgSeg}/play/${kind}/${encodeURIComponent(itemId)}` };
+      return sendJson(res, { streams: [proxied, { name: 'IPTV direct', title: direct.title, url: direct.url }] });
     }
 
     return sendJson(res, { error: 'not found' }, 404);
