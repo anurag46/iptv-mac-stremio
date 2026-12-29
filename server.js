@@ -180,6 +180,7 @@ async function getSession(cfg, force = false) {
         });
       }
       const token = hs && hs.token;
+      const hsKeys = hs && typeof hs === 'object' ? Object.keys(hs).join(',') : typeof hs;
       if (!token) throw new Error('no token in handshake');
       const sn = cfg.sn || '';
       const deviceId = cfg.deviceId || '';
@@ -216,6 +217,7 @@ async function getSession(cfg, force = false) {
         } catch (e) { lastProfileError = e.message; }
       }
       if (!profile) profile = { profileError: lastProfileError || 'get_profile failed' };
+      if (profile && typeof profile === 'object') profile._hsKeys = hsKeys;
       const session = { endpoint, token, at: Date.now(), profile };
       sessions.set(key, session);
       return session;
@@ -441,7 +443,7 @@ const server = http.createServer(async (req, res) => {
         const prof = session.profile || {};
         const profInfo = prof.profileError
           ? `profile error: ${prof.profileError}`
-          : `profile status=${prof.status !== undefined ? prof.status : '?'}${prof.msg ? ' msg=' + String(prof.msg).slice(0, 80) : ''}${prof._variant !== undefined ? ' variant=' + prof._variant : ''}`;
+          : `profile status=${prof.status !== undefined ? prof.status : '?'}${prof.msg ? ' msg=' + String(prof.msg).slice(0, 80) : ''}${prof._variant !== undefined ? ' variant=' + prof._variant : ''} hsKeys=${prof._hsKeys || '?'} profKeys=${Object.keys(prof).filter(k=>!k.startsWith('_')).slice(0,25).join(',')}`;
         try {
           const items = await fetchList(cfg, 'live');
           return sendJson(res, { ok: true, channels: items.length, detail: profInfo });
