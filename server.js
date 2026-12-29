@@ -56,6 +56,9 @@ const manifest = {
   config: [
     { key: 'portal', type: 'text', title: 'Portal URL (e.g. http://host:8080/c/)', required: true },
     { key: 'mac', type: 'text', title: 'MAC address (e.g. 00:1A:79:XX:XX:XX)', required: true },
+    { key: 'sn', type: 'text', title: 'Serial number (optional)' },
+    { key: 'device_id', type: 'text', title: 'Device ID (optional)' },
+    { key: 'device_id2', type: 'text', title: 'Device ID 2 (optional)' },
   ],
   behaviorHints: { configurable: true, configurationRequired: true },
 };
@@ -78,10 +81,13 @@ function normalizeConfig(obj) {
   let portal = String(obj.portal).trim();
   if (!/^https?:\/\//i.test(portal)) portal = 'http://' + portal;
   const mac = String(obj.mac).trim().toUpperCase().replace(/-/g, ':');
-  return { portal, mac };
+  const sn = obj.sn ? String(obj.sn).trim() : '';
+  const deviceId = obj.device_id ? String(obj.device_id).trim() : '';
+  const deviceId2 = obj.device_id2 ? String(obj.device_id2).trim() : deviceId;
+  return { portal, mac, sn, deviceId, deviceId2 };
 }
 function configKey(cfg) {
-  return crypto.createHash('sha256').update(cfg.portal + '|' + cfg.mac).digest('hex').slice(0, 16);
+  return crypto.createHash('sha256').update(cfg.portal + '|' + cfg.mac + '|' + (cfg.sn||'') + '|' + (cfg.deviceId||'')).digest('hex').slice(0, 16);
 }
 
 // ---------- Stalker portal client ----------
@@ -175,9 +181,10 @@ async function getSession(cfg, force = false) {
       }
       const token = hs && hs.token;
       if (!token) throw new Error('no token in handshake');
-      const sn = crypto.createHash('md5').update(cfg.mac).digest('hex').slice(0, 13).toUpperCase();
-      const deviceId = crypto.createHash('sha256').update(cfg.mac).digest('hex').toUpperCase();
-      const signature = crypto.createHash('sha256').update(sn + cfg.mac + deviceId + deviceId).digest('hex').toUpperCase();
+      const sn = cfg.sn || crypto.createHash('md5').update(cfg.mac).digest('hex').slice(0, 13).toUpperCase();
+      const deviceId = cfg.deviceId || crypto.createHash('sha256').update(cfg.mac).digest('hex').toUpperCase();
+      const deviceId2 = cfg.deviceId2 || deviceId;
+      const signature = crypto.createHash('sha256').update(sn + cfg.mac + deviceId + deviceId2).digest('hex').toUpperCase();
       // Profile call completes login on most portals; ignore failures.
       const profile = await portalRequest(
         cfg,
@@ -193,7 +200,7 @@ async function getSession(cfg, force = false) {
           image_version: '218',
           video_out: 'hdmi',
           device_id: deviceId,
-          device_id2: deviceId,
+          device_id2: deviceId2,
           signature,
           auth_second_step: '0',
           hw_version: '1.7-BD-00',
@@ -356,12 +363,17 @@ code{word-break:break-all;display:block;margin-top:16px;background:#f4f4f4;paddi
 addon URL only — use a service you are authorized to use, and don't share your install link.</p>
 <label>Portal URL</label><input id="portal" placeholder="http://host:8080/c/">
 <label>MAC address</label><input id="mac" placeholder="00:1A:79:XX:XX:XX">
+<label>Serial number (optional, from your STB app)</label><input id="sn" placeholder="e.g. 0123456789ABC">
+<label>Device ID (optional)</label><input id="device_id" placeholder="Device ID from your STB app">
+<label>Device ID 2 (optional, if different)</label><input id="device_id2" placeholder="Leave blank if same as Device ID">
 <button id="install">Install in Stremio</button> <button id="copy" type="button">Copy manifest link</button> <button id="test" type="button">Test portal</button><p id="testresult"></p>
 <code id="link"></code>
 <script>
 function build(){
-  var cfg={portal:document.getElementById('portal').value.trim(),
-           mac:document.getElementById('mac').value.trim()};
+  var cfg={portal:document.getElementById('portal').value.trim(),mac:document.getElementById('mac').value.trim()};
+  var sn=document.getElementById('sn').value.trim(); if(sn)cfg.sn=sn;
+  var did=document.getElementById('device_id').value.trim(); if(did)cfg.device_id=did;
+  var did2=document.getElementById('device_id2').value.trim(); if(did2)cfg.device_id2=did2;
   var enc=encodeURIComponent(JSON.stringify(cfg));
   var manifest='https://${host}/'+enc+'/manifest.json';
   document.getElementById('link').textContent=manifest;
