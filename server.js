@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.5.0',
+  version: '1.5.1',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -588,8 +588,8 @@ const server = http.createServer(async (req, res) => {
 
     if (parts[0] === 'play' && parts[1] && parts[2]) {
       const kind = parts[1];
-      const item = await findItem(cfg, kind, decodeURIComponent(parts[2]));
-      if (!item) { res.writeHead(404); return res.end('not found'); }
+      let item = await findItem(cfg, kind, decodeURIComponent(parts[2]));
+      if (!item) item = { id: decodeURIComponent(parts[2]), name: 'IPTV', cmd: kind === 'vod' ? `/media/${decodeURIComponent(parts[2])}.mpg` : '' };
       const stream = await createStream(cfg, kind, item);
       global.__pd = { urlScheme: stream.url.split(':')[0], len: stream.url.length };
       const upstream = await fetch(stream.url, { headers: { 'User-Agent': UA, ...(req.headers.range ? { Range: req.headers.range } : {}) }, redirect: 'follow' });
@@ -633,8 +633,8 @@ const server = http.createServer(async (req, res) => {
       const m = id.match(/^iptv:(live|vod|series):(.+)$/);
       if (!m) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [{ name: 'IPTV error', title: 'bad id: ' + id.slice(0,60), url: 'https://iptv-mac-stremio.onrender.com/configure' }] });
       const [, kind, itemId] = m;
-      const item = await findItem(cfg, kind, itemId);
-      if (!item) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [{ name: 'IPTV error', title: 'item not found in ' + kind + ' list', url: 'https://iptv-mac-stremio.onrender.com/configure' }] });
+      let item = await findItem(cfg, kind, itemId);
+      if (!item) item = { id: itemId, name: 'IPTV', cmd: kind === 'vod' ? `/media/${itemId}.mpg` : '' };
       if (parts[0] === 'meta') {
         const meta = toMeta(cfg, kind, item);
         if (kind === 'series' || kind === 'live') {
