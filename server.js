@@ -16,16 +16,12 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.1.1',
+  version: '1.1.2',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
     'Configure with your own portal URL and MAC address.',
-  resources: [
-    'catalog',
-    { name: 'meta', types: ['tv', 'movie', 'series'], idPrefixes: ['iptv:'] },
-    { name: 'stream', types: ['tv', 'movie', 'series'], idPrefixes: ['iptv:'] },
-  ],
+  resources: ['catalog', 'meta', 'stream'],
   types: ['tv', 'movie', 'series'],
   idPrefixes: ['iptv:'],
   catalogs: [
