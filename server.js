@@ -352,7 +352,7 @@ async function createStream(cfg, kind, item) {
     disable_ad: '0',
     download: '0',
   });
-  let cmd = (data && data.cmd) || '';
+  let cmd = (data && data.cmd) || item.cmd || '';
   // cmd is usually "ffmpeg http://..." or "auto http://..."
   const m = cmd.match(/https?:\/\/\S+/);
   const url = m ? m[0] : cmd.trim();
@@ -458,7 +458,14 @@ const server = http.createServer(async (req, res) => {
           : `profile status=${prof.status !== undefined ? prof.status : '?'}${prof.msg ? ' msg=' + String(prof.msg).slice(0, 80) : ''}${prof._variant !== undefined ? ' variant=' + prof._variant : ''} hsKeys=${prof._hsKeys || '?'} profKeys=${Object.keys(prof).filter(k=>!k.startsWith('_')).slice(0,25).join(',')}`;
         try {
           const items = await fetchList(cfg, 'live');
-          return sendJson(res, { ok: true, channels: items.length, detail: profInfo });
+          let streamInfo = 'stream: no channels';
+          if (items.length) {
+            try {
+              const st = await createStream(cfg, 'live', items[0]);
+              streamInfo = 'stream: ok (' + (st.url.startsWith('https') ? 'https' : 'http') + ')';
+            } catch (e) { streamInfo = 'stream: ' + e.message.slice(0, 120); }
+          }
+          return sendJson(res, { ok: true, channels: items.length, detail: profInfo + ' | ' + streamInfo });
         } catch (err) {
           const probes = [];
           for (const [name, params] of [
