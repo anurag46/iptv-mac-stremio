@@ -414,8 +414,12 @@ const server = http.createServer(async (req, res) => {
         const profInfo = prof.profileError
           ? `profile error: ${prof.profileError}`
           : `profile status=${prof.status !== undefined ? prof.status : '?'}${prof.msg ? ' msg=' + String(prof.msg).slice(0, 80) : ''}`;
-        const items = await fetchList(cfg, 'live');
-        return sendJson(res, { ok: true, channels: items.length, detail: profInfo });
+        try {
+          const items = await fetchList(cfg, 'live');
+          return sendJson(res, { ok: true, channels: items.length, detail: profInfo });
+        } catch (err) {
+          return sendJson(res, { ok: false, error: `${profInfo} | ${err.message}` });
+        }
       } catch (err) {
         return sendJson(res, { ok: false, error: err.message });
       }
