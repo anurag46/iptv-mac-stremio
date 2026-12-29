@@ -322,7 +322,7 @@ addon URL only — use a service you are authorized to use, and don't share your
 function build(){
   var cfg={portal:document.getElementById('portal').value.trim(),
            mac:document.getElementById('mac').value.trim()};
-  var enc=btoa(unescape(encodeURIComponent(JSON.stringify(cfg)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  var enc=encodeURIComponent(JSON.stringify(cfg));
   var manifest='https://${host}/'+enc+'/manifest.json';
   document.getElementById('link').textContent=manifest;
   return manifest;
@@ -359,10 +359,8 @@ const server = http.createServer(async (req, res) => {
     if (parts[0] === 'manifest.json') {
       if (!cfg) return sendJson(res, manifest);
       // Configured install: Stremio must not ask for configuration again.
-      return sendJson(res, {
-        ...manifest,
-        behaviorHints: { configurable: true, configurationRequired: false },
-      });
+      const { config, behaviorHints, ...rest } = manifest;
+      return sendJson(res, rest);
     }
 
     if (!cfg) {
