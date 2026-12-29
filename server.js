@@ -115,7 +115,7 @@ const listCache = new Map(); // key+kind -> { at, items }
 const SESSION_MS = 25 * 60 * 1000;
 const LIST_MS = 10 * 60 * 1000;
 
-async function portalRequest(cfg, endpoint, params, token) {
+async function portalRequest(cfg, endpoint, params, token, noAuth = false) {
   const url = `${endpoint}?${new URLSearchParams({ ...params, JsHttpRequest: '1-xml' })}`;
   const headers = {
     'User-Agent': UA,
@@ -124,10 +124,8 @@ async function portalRequest(cfg, endpoint, params, token) {
     Cookie: `mac=${encodeURIComponent(cfg.mac)}; stb_lang=en; timezone=America/Toronto`,
     Referer: cfg.portal.endsWith('/') ? cfg.portal : cfg.portal + '/',
   };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-    headers.Cookie += `; token=${token}`;
-  }
+  if (token && !noAuth) headers.Authorization = `Bearer ${token}`;
+  if (token) headers.Cookie += `; token=${token}`;
   const res = await fetch(url, { headers, redirect: 'follow' });
   const text = await res.text();
   if (!res.ok) throw new Error(`portal HTTP ${res.status}`);
@@ -211,8 +209,12 @@ async function getSession(cfg, force = false) {
           api_signature: '262',
           prehash: '',
         },
-        token
+        token,
+        true
       ).catch((e) => ({ profileError: e.message }));
+      if (profile && profile.profileError) throw new Error(`get_profile: ${profile.profileError}`);
+      if (profile && profile.status === 1) throw new Error(`get_profile blocked: ${profile.msg || profile.block_msg || 'status 1'}`);
+      if (profile && profile.status === 2) throw new Error('get_profile: login/password required (status 2)');
       const session = { endpoint, token, at: Date.now(), profile };
       sessions.set(key, session);
       return session;
