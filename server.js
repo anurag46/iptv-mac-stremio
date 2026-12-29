@@ -194,6 +194,16 @@ async function getSession(cfg, force = false) {
       if (sn || deviceId || signature) {
         variants.push({ type: 'stb', action: 'get_profile', hd: '1', ver, num_banks: '2', sn, stb_type: 'MAG250', image_version: '218', video_out: 'hdmi', device_id: deviceId, device_id2: deviceId2, signature, auth_second_step: '0', hw_version: '1.7-BD-00', hw_version_2: '1.7-BD-00' });
       }
+      // Portals answering "Old firmware, missing metrics or hash" want a
+      // full MAG identity derived from the MAC, sent as second login step.
+      const dSn = sn || crypto.createHash('md5').update(cfg.mac).digest('hex').slice(0, 13).toUpperCase();
+      const dId = deviceId || crypto.createHash('sha256').update(cfg.mac).digest('hex').toUpperCase();
+      const dId2 = deviceId2 || dId;
+      const dSig = signature || crypto.createHash('sha256').update(dSn + cfg.mac + dId + dId2).digest('hex').toUpperCase();
+      const metrics = JSON.stringify({ mac: cfg.mac, sn: dSn, model: 'MAG250', type: 'STB', uid: dId });
+      for (const step of ['1', '0']) {
+        variants.push({ type: 'stb', action: 'get_profile', hd: '1', ver, num_banks: '2', sn: dSn, stb_type: 'MAG250', image_version: '218', video_out: 'hdmi', device_id: dId, device_id2: dId2, signature: dSig, auth_second_step: step, hw_version: '1.7-BD-00', not_valid_token: '0', metrics, hw_version_2: '1.7-BD-00', timestamp: String(Math.floor(Date.now() / 1000)), api_signature: '262', prehash: '' });
+      }
       let profile = null;
       let lastProfileError = '';
       for (const params of variants) {
