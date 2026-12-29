@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.5.2',
+  version: '1.5.3',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -374,15 +374,21 @@ async function findItem(cfg, kind, id) {
 
 async function createStream(cfg, kind, item) {
   const type = kind === 'live' ? 'itv' : kind;
-  let data = await portalCall(cfg, {
-    type, action: 'create_link', cmd: item.cmd || '', series: '',
-    forced_storage: 'undefined', disable_ad: '0', download: '0',
-  });
-  if (!data || !data.cmd) {
-    const alt = await portalCall(cfg, { type, action: 'create_link', cmd: item.cmd || '' }).catch(() => null);
-    if (alt && alt.cmd) data = alt;
-    else if (alt) global.__clAlt = { err: String(alt.error || '').slice(0,80), keys: Object.keys(alt).join(',') };
+  const seriesVal = Array.isArray(item.series) && item.series.length ? String(item.series[0]) : '';
+  const attempts = [
+    { type, action: 'create_link', cmd: item.cmd || '', series: seriesVal, forced_storage: 'undefined', disable_ad: '0', download: '0' },
+    { type, action: 'create_link', cmd: item.cmd || '', series: seriesVal, forced_storage: '', disable_ad: '0', download: '0', force_ch_link_check: '0' },
+    { type, action: 'create_link', cmd: `/media/file_${item.id}.mpg`, series: seriesVal, forced_storage: 'undefined', disable_ad: '0', download: '0' },
+    { type, action: 'create_link', cmd: item.cmd || '', series: seriesVal },
+  ];
+  let data = null; const errs = [];
+  for (const a of attempts) {
+    const r = await portalCall(cfg, a).catch((e) => ({ error: e.message }));
+    if (r && r.cmd) { data = r; break; }
+    errs.push(String((r && r.error) || 'empty'));
+    if (!data) data = r;
   }
+  global.__clErrs = errs;
   global.__cl = { keys: data ? Object.keys(data).join(',') : 'null', err: data ? String(data.error || '').slice(0,80) : '', storage: data ? String(data.storage_id || '') : '', cmdShape: data && data.cmd ? String(data.cmd).slice(0, 30).replace(/\/\/[^/]+/, '//HOST') : '', itemCmdShape: item.cmd ? String(item.cmd).slice(0,30).replace(/\/\/[^/]+/, '//HOST') : '' };
   let cmd = (data && data.cmd) || item.cmd || '';
   // cmd is usually "ffmpeg http://..." or "auto http://..."
@@ -503,7 +509,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(configurePage(req.headers.host));
     }
-    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name, last: lastReqs.slice(-10), streamDiag: global.__sd || null, playDiag: global.__pd || null, catDiag: global.__cd || null, clDiag: global.__cl || null, clAlt: global.__clAlt || null });
+    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name, last: lastReqs.slice(-10), streamDiag: global.__sd || null, playDiag: global.__pd || null, catDiag: global.__cd || null, clDiag: global.__cl || null, clAlt: global.__clAlt || null, clErrs: global.__clErrs || null });
     lastReqs.push(parts.slice(0, 3).join('/').slice(0, 80));
     if (parts[0] === 'categories') {
       if (!cfg) return sendJson(res, { ok: false }, 400);
