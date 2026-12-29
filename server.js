@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.1.3',
+  version: '1.1.4',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -439,7 +439,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(configurePage(req.headers.host));
     }
-    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name, last: lastReqs.slice(-10) });
+    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name, last: lastReqs.slice(-10), streamDiag: global.__sd || null });
     lastReqs.push(parts.slice(0, 3).join('/').slice(0, 80));
     if (parts[0] === 'test') {
       if (!cfg) return sendJson(res, { ok: false, error: 'missing portal/MAC' }, 400);
@@ -541,6 +541,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, { meta });
       }
       const stream = await createStream(cfg, kind, item);
+      global.__sd = { ok: true, scheme: stream.url.split(':')[0], len: stream.url.length, hasSpace: /\s/.test(stream.url), titleLen: (stream.title||'').length };
       return sendJson(res, { streams: [stream] });
     }
 
