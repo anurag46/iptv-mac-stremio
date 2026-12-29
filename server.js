@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.1.0',
+  version: '1.1.1',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -360,15 +360,7 @@ async function createStream(cfg, kind, item) {
   const m = cmd.match(/https?:\/\/\S+/);
   const url = m ? m[0] : cmd.trim();
   if (!url) throw new Error('portal did not return a stream URL');
-  return {
-    name: 'IPTV',
-    title: item.name || 'Play',
-    url,
-    behaviorHints: {
-      notWebReady: true,
-      proxyHeaders: { request: { 'User-Agent': UA } },
-    },
-  };
+  return { name: 'IPTV', title: item.name || 'Play', url };
 }
 
 // ---------- HTTP ----------
@@ -531,10 +523,10 @@ const server = http.createServer(async (req, res) => {
     if ((parts[0] === 'meta' || parts[0] === 'stream') && parts[2]) {
       const id = decodeURIComponent(parts[2]).replace(/\.json$/, '');
       const m = id.match(/^iptv:(live|vod|series):(.+)$/);
-      if (!m) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [{ name: 'IPTV error', title: 'bad id: ' + id.slice(0,60), externalUrl: 'https://iptv-mac-stremio.onrender.com/configure' }] });
+      if (!m) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [{ name: 'IPTV error', title: 'bad id: ' + id.slice(0,60), url: 'https://iptv-mac-stremio.onrender.com/configure' }] });
       const [, kind, itemId] = m;
       const item = await findItem(cfg, kind, itemId);
-      if (!item) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [{ name: 'IPTV error', title: 'item not found in ' + kind + ' list', externalUrl: 'https://iptv-mac-stremio.onrender.com/configure' }] });
+      if (!item) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [{ name: 'IPTV error', title: 'item not found in ' + kind + ' list', url: 'https://iptv-mac-stremio.onrender.com/configure' }] });
       if (parts[0] === 'meta') {
         const meta = toMeta(cfg, kind, item);
         if (kind === 'series' || kind === 'live') {
@@ -559,7 +551,7 @@ const server = http.createServer(async (req, res) => {
     console.error('request failed:', err.message);
     const path = (req.url || '').split('?')[0];
     if (path.includes('/catalog/')) return sendJson(res, { metas: [] });
-    if (path.includes('/stream/')) return sendJson(res, { streams: [{ name: 'IPTV error', title: String(err.message).slice(0,120), externalUrl: 'https://iptv-mac-stremio.onrender.com/configure' }] });
+    if (path.includes('/stream/')) return sendJson(res, { streams: [{ name: 'IPTV error', title: String(err.message).slice(0,120), url: 'https://iptv-mac-stremio.onrender.com/configure' }] });
     if (path.includes('/meta/')) return sendJson(res, { meta: null });
     return sendJson(res, { error: String((err && err.message) || err) }, 500);
   }
