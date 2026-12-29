@@ -138,7 +138,8 @@ async function portalRequest(cfg, endpoint, params, token) {
       data = JSON.parse(text.slice(start, end + 1));
     } catch {
       const ct = res.headers.get('content-type') || 'unknown';
-      throw new Error(`portal returned non-JSON (HTTP ${res.status}, ${ct}, ${text.length} bytes)`);
+      const snippet = text.replace(/[<>&"']/g, '').trim().slice(0, 60);
+      throw new Error(`portal returned non-JSON (HTTP ${res.status}, ${ct}, ${text.length} bytes): ${snippet}`);
     }
   }
   return data.js !== undefined ? data.js : data;
