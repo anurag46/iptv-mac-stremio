@@ -292,22 +292,21 @@ async function fetchList(cfg, kind) {
     }
   } else {
     const type = kind === 'vod' ? 'vod' : 'series';
-    // Page through ordered list (14 per page on most portals).
-    for (let page = 1; page <= 30; page++) {
-      const data = await portalCall(cfg, {
-        type,
-        action: 'get_ordered_list',
-        category: '*',
-        sortby: 'added',
-        hd: '0',
-        not_ended: '0',
-        p: String(page),
-      });
-      const batch = asArray(data);
-      if (!batch.length) break;
-      items.push(...batch);
-      const total = data && data.total_items ? Number(data.total_items) : items.length;
-      if (items.length >= total) break;
+    // Fetch pages in parallel batches so stream/meta lookups stay fast.
+    const fetchPage = (page) => portalCall(cfg, {
+      type, action: 'get_ordered_list', category: '*', sortby: 'added',
+      hd: '0', not_ended: '0', p: String(page),
+    }).catch(() => null);
+    const first = await fetchPage(1);
+    if (!first) throw new Error('vod list failed');
+    items.push(...asArray(first));
+    const total = first.total_items ? Number(first.total_items) : items.length;
+    const pages = Math.min(30, Math.ceil(total / Math.max(1, asArray(first).length || 14)));
+    for (let start = 2; start <= pages; start += 10) {
+      const batch = await Promise.all(
+        Array.from({ length: Math.min(10, pages - start + 1) }, (_, i) => fetchPage(start + i))
+      );
+      for (const d of batch) if (d) items.push(...asArray(d));
     }
   }
   listCache.set(key, { at: Date.now(), items });
