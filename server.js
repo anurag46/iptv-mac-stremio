@@ -21,7 +21,11 @@ const manifest = {
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
     'Configure with your own portal URL and MAC address.',
-  resources: ['catalog', 'meta', 'stream'],
+  resources: [
+    'catalog',
+    { name: 'meta', types: ['tv', 'movie', 'series'], idPrefixes: ['iptv:'] },
+    { name: 'stream', types: ['tv', 'movie', 'series'], idPrefixes: ['iptv:'] },
+  ],
   types: ['tv', 'movie', 'series'],
   idPrefixes: ['iptv:'],
   catalogs: [
@@ -525,7 +529,7 @@ const server = http.createServer(async (req, res) => {
       if (!item) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [] });
       if (parts[0] === 'meta') {
         const meta = toMeta(cfg, kind, item);
-        if (kind === 'series') {
+        if (kind === 'series' || kind === 'live') {
           meta.videos = [
             {
               id,
