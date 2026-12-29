@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.5.4',
+  version: '1.6.0',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -94,7 +94,18 @@ function normalizeConfig(obj) {
   const signature = obj.signature ? String(obj.signature).trim() : '';
   const catalogs = Array.isArray(obj.catalogs) && obj.catalogs.length ? obj.catalogs : ['live','vod','series'];
   const includeCats = Array.isArray(obj.includeCats) ? obj.includeCats : null;
-  return { portal, mac, sn, deviceId, deviceId2, signature, catalogs, includeCats };
+  const base = { portal, mac, sn, deviceId, deviceId2, signature, catalogs, includeCats, name: obj.name ? String(obj.name) : 'Provider 1', pidx: 0 };
+  base.providers = [base];
+  if (Array.isArray(obj.providers)) {
+    obj.providers.forEach((pr, i) => {
+      if (pr && pr.portal && pr.mac) {
+        const c = normalizeConfig({ ...pr, catalogs, includeCats });
+        c.pidx = base.providers.length; c.name = pr.name ? String(pr.name) : 'Provider ' + (c.pidx + 1);
+        base.providers.push(c);
+      }
+    });
+  }
+  return base;
 }
 function configKey(cfg) {
   return crypto.createHash('sha256').update(cfg.portal + '|' + cfg.mac + '|' + (cfg.sn||'') + '|' + (cfg.deviceId||'')).digest('hex').slice(0, 16);
@@ -335,7 +346,7 @@ function toMeta(cfg, kind, item) {
   const type = kind === 'live' ? 'tv' : kind === 'vod' ? 'movie' : 'series';
   const name = item.name || item.title || 'Unknown';
   return {
-    id: `iptv:${kind}:${item.id}`,
+    id: `iptv:p${cfg.pidx || 0}:${kind}:${item.id}`,
     type,
     name: kind === 'live' && item.number ? `${item.number}. ${name}` : name,
     poster: logoUrl(cfg, item.logo || item.screenshot_uri || item.cover),
@@ -396,12 +407,16 @@ async function createStream(cfg, kind, item) {
     try {
       const files = await portalCall(cfg, { type, action: 'get_ordered_list', movie_id: String(item.id), category: '*', sortby: 'added', hd: '0', not_ended: '0', p: '1' });
       const rows = asArray(files);
-      global.__filesDiag = { n: rows.length, keys: rows[0] ? Object.keys(rows[0]).join(',') : '', cmdShape: rows[0] && rows[0].cmd ? String(rows[0].cmd).slice(0,30) : '' };
+      global.__filesDiag = { n: rows.length, keys: rows[0] ? Object.keys(rows[0]).join(',') : '', cmdShape: rows[0] && rows[0].cmd ? String(rows[0].cmd).slice(0,30) : '', urlShape: rows[0] && rows[0].url ? String(rows[0].url).slice(0,40).replace(/\/\/[^/]+/, '//HOST') : '', protocol: rows[0] ? rows[0].protocol : '', tmp: rows[0] ? rows[0].tmp_link_type : '' };
       for (const row of rows) {
         const sv = Array.isArray(row.series) && row.series.length ? String(row.series[0]) : seriesVal;
-        const r = await portalCall(cfg, { type, action: 'create_link', cmd: row.cmd || '', series: sv, forced_storage: 'undefined', disable_ad: '0', download: '0' }).catch(() => null);
-        if (r && r.cmd) { data = r; break; }
-        errs.push('file:' + String((r && r.error) || 'empty'));
+        for (const cmdTry of [row.cmd, row.url, row.cmd ? row.cmd.replace('/media/file_', '/media/') : '']) {
+          if (!cmdTry) continue;
+          const r = await portalCall(cfg, { type, action: 'create_link', cmd: cmdTry, series: sv, forced_storage: 'undefined', disable_ad: '0', download: '0' }).catch(() => null);
+          if (r && r.cmd) { data = r; break; }
+          errs.push('file:' + String((r && r.error) || 'empty'));
+        }
+        if (data && data.cmd) break;
       }
     } catch (e) { global.__filesDiag = { err: e.message.slice(0,80) }; }
   }
@@ -445,6 +460,8 @@ addon URL only — use a service you are authorized to use, and don't share your
 <label>Device ID (optional)</label><input id="device_id" placeholder="Device ID from your STB app">
 <label>Device ID 2 (optional, if different)</label><input id="device_id2" placeholder="Leave blank if same as Device ID">
 <label>Signature / SG (optional, from your STB app)</label><input id="signature" placeholder="Signature if your app shows one">
+<div id="providers"></div>
+<button id="addprov" type="button">+ Add another IPTV provider</button>
 <label>Catalogs to include</label>
 <label style="font-weight:400"><input type="checkbox" id="cat_live" checked style="width:auto"> Live TV</label>
 <label style="font-weight:400"><input type="checkbox" id="cat_vod" checked style="width:auto"> Movies (VOD)</label>
@@ -464,6 +481,12 @@ function build(){
   cfg.catalogs=[]; if(document.getElementById('cat_live').checked)cfg.catalogs.push('live');
   if(document.getElementById('cat_vod').checked)cfg.catalogs.push('vod');
   if(document.getElementById('cat_series').checked)cfg.catalogs.push('series');
+  cfg.providers=[];
+  document.querySelectorAll('.prov').forEach(function(b){
+    var portal=b.querySelector('.prov-portal').value.trim(); var mac=b.querySelector('.prov-mac').value.trim();
+    if(portal&&mac)cfg.providers.push({name:b.querySelector('.prov-name').value.trim(),portal:portal,mac:mac});
+  });
+  if(!cfg.providers.length)delete cfg.providers;
   var enc=encodeURIComponent(JSON.stringify(cfg));
   var manifest='https://${host}/'+enc+'/manifest.json';
   document.getElementById('link').textContent=manifest;
@@ -505,6 +528,13 @@ document.getElementById('copy').onclick=function(){
 document.getElementById('install').onclick=function(){
   var m=build();
   window.location='stremio://'+m.replace(/^https?:\\/\\//,'');
+};
+document.getElementById('addprov').onclick=function(){
+  var n=document.querySelectorAll('.prov').length+2;
+  var d=document.createElement('div'); d.className='prov';
+  d.innerHTML='<label>Provider '+n+' name</label><input class="prov-name" placeholder="Provider '+n+'"><label>Portal URL</label><input class="prov-portal" placeholder="http://host:8080/c/"><label>MAC address</label><input class="prov-mac" placeholder="00:1A:79:XX:XX:XX">';
+  document.getElementById('providers').appendChild(d);
+  d.querySelectorAll('input').forEach(function(i){i.addEventListener('input',build)});
 };
 build();
 </script></body></html>`;
@@ -582,19 +612,24 @@ const server = http.createServer(async (req, res) => {
       // Configured install: Stremio must not ask for configuration again.
       const { config, behaviorHints, ...rest } = manifest;
       const kindById = { 'iptv-live': 'live', 'iptv-vod': 'vod', 'iptv-series': 'series' };
-      rest.catalogs = JSON.parse(JSON.stringify(manifest.catalogs.filter((c) => cfg.catalogs.includes(kindById[c.id]))));
-      const extraCatalogs = [];
-      for (const c of rest.catalogs) {
-        const kind = kindById[c.id];
-        const cats = await fetchCategories(cfg, kind);
-        const g = c.extra.find((e) => e.name === 'genre');
-        if (g) g.options = cats.map((x) => x.title);
-        for (const cat of cats.filter((x) => !cfg.includeCats || cfg.includeCats.includes(kind + ':' + x.id)).slice(0, 60)) {
-          extraCatalogs.push({ type: c.type, id: `iptv-${kind}-cat-${cat.id}`, name: `${c.name} - ${cat.title}`,
-            extraSupported: ['search', 'skip'], extra: [{ name: 'search', isRequired: false }, { name: 'skip', isRequired: false }] });
+      const allCatalogs = [];
+      for (const prov of cfg.providers) {
+        const baseCats = JSON.parse(JSON.stringify(manifest.catalogs.filter((c) => cfg.catalogs.includes(kindById[c.id]))));
+        for (const c of baseCats) {
+          const kind = kindById[c.id];
+          c.id = `iptv-p${prov.pidx}-${kind}`;
+          if (cfg.providers.length > 1) c.name = `${prov.name} ${c.name.replace('IPTV ', '')}`;
+          const cats = await fetchCategories(prov, kind).catch(() => []);
+          const g = c.extra.find((e) => e.name === 'genre');
+          if (g) g.options = cats.map((x) => x.title);
+          allCatalogs.push(c);
+          for (const cat of cats.filter((x) => !cfg.includeCats || cfg.includeCats.includes(kind + ':' + x.id)).slice(0, 60)) {
+            allCatalogs.push({ type: c.type, id: `iptv-p${prov.pidx}-${kind}-cat-${cat.id}`, name: `${c.name} - ${cat.title}`,
+              extraSupported: ['search', 'skip'], extra: [{ name: 'search', isRequired: false }, { name: 'skip', isRequired: false }] });
+          }
         }
       }
-      rest.catalogs = [...rest.catalogs, ...extraCatalogs];
+      rest.catalogs = allCatalogs;
       return sendJson(res, rest);
     }
 
@@ -610,9 +645,10 @@ const server = http.createServer(async (req, res) => {
 
     if (parts[0] === 'play' && parts[1] && parts[2]) {
       const kind = parts[1];
-      let item = await findItem(cfg, kind, decodeURIComponent(parts[2]));
+      const prov = cfg.providers[Number(url.searchParams.get('p') || 0)] || cfg;
+      let item = await findItem(prov, kind, decodeURIComponent(parts[2]));
       if (!item) item = { id: decodeURIComponent(parts[2]), name: 'IPTV', cmd: kind === 'vod' ? `/media/${decodeURIComponent(parts[2])}.mpg` : '' };
-      const stream = await createStream(cfg, kind, item);
+      const stream = await createStream(prov, kind, item);
       global.__pd = { urlScheme: stream.url.split(':')[0], len: stream.url.length };
       const upstream = await fetch(stream.url, { headers: { 'User-Agent': UA, ...(req.headers.range ? { Range: req.headers.range } : {}) }, redirect: 'follow' });
       const headers = { 'Access-Control-Allow-Origin': '*' };
@@ -629,36 +665,39 @@ const server = http.createServer(async (req, res) => {
     }
     if (parts[0] === 'catalog' && parts[2]) {
       const catalogId = decodeURIComponent(parts[2]).replace(/\.json$/, '');
-      const catMatch = catalogId.match(/^iptv-(live|vod|series)-cat-(.+)$/);
-      const kind = catMatch ? catMatch[1] : kindByCatalog[catalogId];
+      const catMatch = catalogId.match(/^iptv-(?:p(\d+)-)?(live|vod|series)-cat-(.+)$/);
+      const baseMatch = catalogId.match(/^iptv-(?:p(\d+)-)?(live|vod|series)$/);
+      const pidx = catMatch ? Number(catMatch[1] || 0) : baseMatch ? Number(baseMatch[1] || 0) : 0;
+      const prov = cfg.providers[pidx] || cfg;
+      const kind = catMatch ? catMatch[2] : baseMatch ? baseMatch[2] : kindByCatalog[catalogId];
       if (!kind) return sendJson(res, { metas: [] });
       const extra = parts[3] ? decodeURIComponent(parts[3]).replace(/\.json$/, '') : '';
       const extraParams = new URLSearchParams(extra);
       const search = (extraParams.get('search') || '').toLowerCase();
       const skip = Number(extraParams.get('skip') || 0);
       const genre = extraParams.get('genre') || '';
-      let items = catMatch ? await fetchList(cfg, kind, catMatch[2]) : await fetchList(cfg, kind);
+      let items = catMatch ? await fetchList(prov, kind, catMatch[3]) : await fetchList(prov, kind);
       if (genre) {
-        const cats = await fetchCategories(cfg, kind);
+        const cats = await fetchCategories(prov, kind);
         const cat = cats.find((c) => c.title === genre);
         if (cat) items = items.filter((it) => String(it.tv_genre_id || it.genre_id || it.category_id || '') === cat.id || (it.genres_str || '') === genre);
       }
       const metas = items
         .filter((it) => !search || (it.name || '').toLowerCase().includes(search))
         .slice(skip, skip + 100)
-        .map((it) => toMeta(cfg, kind, it));
+        .map((it) => toMeta(prov, kind, it));
       return sendJson(res, { metas });
     }
 
     if ((parts[0] === 'meta' || parts[0] === 'stream') && parts[2]) {
       const id = decodeURIComponent(parts[2]).replace(/\.json$/, '');
-      const m = id.match(/^iptv:(live|vod|series):(.+)$/);
+      const m = id.match(/^iptv:(?:p(\d+):)?(live|vod|series):(.+)$/);
       if (!m) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [{ name: 'IPTV error', title: 'bad id: ' + id.slice(0,60), url: 'https://iptv-mac-stremio.onrender.com/configure' }] });
-      const [, kind, itemId] = m;
-      let item = await findItem(cfg, kind, itemId);
+      const kind = m[2]; const itemId = m[3]; const prov = cfg.providers[Number(m[1] || 0)] || cfg;
+      let item = await findItem(prov, kind, itemId);
       if (!item) item = { id: itemId, name: 'IPTV', cmd: kind === 'vod' ? `/media/${itemId}.mpg` : '' };
       if (parts[0] === 'meta') {
-        const meta = toMeta(cfg, kind, item);
+        const meta = toMeta(prov, kind, item);
         if (kind === 'series' || kind === 'live') {
           meta.videos = [
             {
@@ -672,9 +711,9 @@ const server = http.createServer(async (req, res) => {
         }
         return sendJson(res, { meta });
       }
-      const direct = await createStream(cfg, kind, item);
+      const direct = await createStream(prov, kind, item);
       const cfgSeg = url.pathname.split('/').filter(Boolean)[0];
-      const proxied = { name: 'IPTV', title: direct.title, url: `https://${req.headers.host}/${cfgSeg}/play/${kind}/${encodeURIComponent(itemId)}` };
+      const proxied = { name: 'IPTV', title: direct.title, url: `https://${req.headers.host}/${cfgSeg}/play/${kind}/${encodeURIComponent(itemId)}?p=${prov.pidx}` };
       return sendJson(res, { streams: [proxied, { name: 'IPTV direct', title: direct.title, url: direct.url }] });
     }
 
