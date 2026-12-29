@@ -207,14 +207,18 @@ async function getSession(cfg, force = false) {
       let profile = null;
       let lastProfileError = '';
       for (const params of variants) {
+       for (const withBearer of [false, true]) {
         try {
-          const pr = await portalRequest(cfg, endpoint, params, token, true);
+          const pr = await portalRequest(cfg, endpoint, params, token, !withBearer);
           if (pr && pr.status === 1) { lastProfileError = `blocked: ${pr.msg || pr.block_msg || 'status 1'}`; continue; }
           if (pr && pr.status === 2) { lastProfileError = 'login/password required (status 2)'; continue; }
           profile = pr;
-          profile._variant = variants.indexOf(params);
+          profile._variant = variants.indexOf(params) + (withBearer ? 'b' : '');
           break;
         } catch (e) { lastProfileError = e.message; }
+        if (profile) break;
+       }
+       if (profile) break;
       }
       if (!profile) profile = { profileError: lastProfileError || 'get_profile failed' };
       if (profile && typeof profile === 'object') profile._hsKeys = hsKeys;
