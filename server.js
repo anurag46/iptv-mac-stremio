@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.6.0',
+  version: '1.6.1',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -408,8 +408,20 @@ async function createStream(cfg, kind, item) {
       const files = await portalCall(cfg, { type, action: 'get_ordered_list', movie_id: String(item.id), category: '*', sortby: 'added', hd: '0', not_ended: '0', p: '1' });
       const rows = asArray(files);
       global.__filesDiag = { n: rows.length, keys: rows[0] ? Object.keys(rows[0]).join(',') : '', cmdShape: rows[0] && rows[0].cmd ? String(rows[0].cmd).slice(0,30) : '', urlShape: rows[0] && rows[0].url ? String(rows[0].url).slice(0,40).replace(/\/\/[^/]+/, '//HOST') : '', protocol: rows[0] ? rows[0].protocol : '', tmp: rows[0] ? rows[0].tmp_link_type : '' };
-      for (const row of rows) {
-        const sv = Array.isArray(row.series) && row.series.length ? String(row.series[0]) : seriesVal;
+      let playRows = rows;
+      if (rows.length && rows[0].is_season) {
+        const eps = await portalCall(cfg, { type, action: 'get_ordered_list', movie_id: String(item.id), season_id: String(rows[0].id), category: '*', sortby: 'added', hd: '0', not_ended: '0', p: '1' }).catch(() => null);
+        playRows = asArray(eps);
+        global.__filesDiag = { ...global.__filesDiag, eps: playRows.length, epKeys: playRows[0] ? Object.keys(playRows[0]).join(',') : '', epCmd: playRows[0] && playRows[0].cmd ? String(playRows[0].cmd).slice(0,30) : '' };
+        if (playRows.length && !playRows[0].cmd && playRows[0].id) {
+          const fr = await portalCall(cfg, { type, action: 'get_ordered_list', movie_id: String(item.id), season_id: String(rows[0].id), episode_id: String(playRows[0].id), category: '*', sortby: 'added', hd: '0', not_ended: '0', p: '1' }).catch(() => null);
+          const frows = asArray(fr);
+          global.__filesDiag = { ...global.__filesDiag, frows: frows.length, fKeys: frows[0] ? Object.keys(frows[0]).join(',') : '', fCmd: frows[0] && frows[0].cmd ? String(frows[0].cmd).slice(0,30) : '' };
+          if (frows.length) playRows = frows;
+        }
+      }
+      for (const row of playRows) {
+        const sv = Array.isArray(row.series) && row.series.length ? String(row.series[0]) : (row.series_number || row.episode_number || seriesVal);
         for (const cmdTry of [row.cmd, row.url, row.cmd ? row.cmd.replace('/media/file_', '/media/') : '']) {
           if (!cmdTry) continue;
           const r = await portalCall(cfg, { type, action: 'create_link', cmd: cmdTry, series: sv, forced_storage: 'undefined', disable_ad: '0', download: '0' }).catch(() => null);
@@ -589,7 +601,12 @@ const server = http.createServer(async (req, res) => {
               catch (e) { vodInfo += ' stream: ' + e.message.slice(0, 80); }
             }
           } catch (e) { vodInfo = ' | vod: ' + e.message.slice(0, 80); }
-          return sendJson(res, { ok: true, channels: items.length, detail: profInfo + ' | ' + streamInfo + vodInfo });
+          let provInfo = '';
+          for (const prov of cfg.providers.slice(1)) {
+            try { const pi = await fetchList(prov, 'live'); provInfo += ` | ${prov.name}: ${pi.length} channels`; }
+            catch (e) { provInfo += ` | ${prov.name}: FAILED ${e.message.slice(0,80)}`; }
+          }
+          return sendJson(res, { ok: true, channels: items.length, detail: profInfo + ' | ' + streamInfo + vodInfo + provInfo });
         } catch (err) {
           const probes = [];
           for (const [name, params] of [
