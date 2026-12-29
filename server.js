@@ -117,7 +117,7 @@ const listCache = new Map(); // key+kind -> { at, items }
 const SESSION_MS = 25 * 60 * 1000;
 const LIST_MS = 10 * 60 * 1000;
 
-async function portalRequest(cfg, endpoint, params, token, noAuth = false) {
+async function portalRequest(cfg, endpoint, params, token, noAuth = false, authMode = 'both') {
   const url = `${endpoint}?${new URLSearchParams({ ...params, JsHttpRequest: '1-xml' })}`;
   const headers = {
     'User-Agent': UA,
@@ -126,8 +126,8 @@ async function portalRequest(cfg, endpoint, params, token, noAuth = false) {
     Cookie: `mac=${encodeURIComponent(cfg.mac)}; stb_lang=en; timezone=America/Toronto`,
     Referer: cfg.portal.endsWith('/') ? cfg.portal : cfg.portal + '/',
   };
-  if (token && !noAuth) headers.Authorization = `Bearer ${token}`;
-  if (token) headers.Cookie += `; token=${token}`;
+  if (token && !noAuth && authMode !== 'cookie' && authMode !== 'none') headers.Authorization = `Bearer ${token}`;
+  if (token && authMode !== 'bearer' && authMode !== 'none') headers.Cookie += `; token=${token}`;
   const res = await fetch(url, { headers, redirect: 'follow' });
   const text = await res.text();
   if (!res.ok) throw new Error(`portal HTTP ${res.status}`);
@@ -230,13 +230,24 @@ async function getSession(cfg, force = false) {
 
 async function portalCall(cfg, params) {
   let session = await getSession(cfg);
-  try {
-    return await portalRequest(cfg, session.endpoint, params, session.token);
-  } catch (err) {
-    // Token may have expired: re-handshake once.
-    session = await getSession(cfg, true);
-    return portalRequest(cfg, session.endpoint, params, session.token);
+  const modes = ['both', 'bearer', 'cookie', 'none'];
+  let lastErr;
+  for (const mode of modes) {
+    try {
+      return await portalRequest(cfg, session.endpoint, params, session.token, false, mode);
+    } catch (err) {
+      lastErr = err;
+      if (!/Authorization failed|Access denied|Unauthorized/.test(err.message)) throw err;
+    }
   }
+  // Token may have expired: re-handshake once, then try modes again.
+  session = await getSession(cfg, true);
+  for (const mode of modes) {
+    try {
+      return await portalRequest(cfg, session.endpoint, params, session.token, false, mode);
+    } catch (err) { lastErr = err; }
+  }
+  throw lastErr;
 }
 
 function asArray(data) {
