@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.7.1',
+  version: '1.7.2',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -792,7 +792,7 @@ const server = http.createServer(async (req, res) => {
         if (!match) return sendJson(res, { streams: [] });
         const direct = await createStream(cfg, kind, match);
         const cfgSeg = url.pathname.split('/').filter(Boolean)[0];
-        return sendJson(res, { streams: [{ name: 'IPTV', title: match.name, url: direct.url }, { name: 'IPTV proxy', title: match.name, url: `https://${req.headers.host}/${cfgSeg}/play/vod/${encodeURIComponent(match.id)}?p=0` }] });
+        return sendJson(res, { streams: [{ name: 'IPTV', title: match.name, url: `https://${req.headers.host}/${cfgSeg}/play/vod/${encodeURIComponent(match.id)}?p=0` }, { name: 'IPTV direct', title: match.name, url: direct.url }] });
       }
       const m = id.match(/^iptv:(?:p(\d+):)?(live|vod|series):(.+)$/);
       if (!m) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [{ name: 'IPTV error', title: 'bad id: ' + id.slice(0,60), url: 'https://iptv-mac-stremio.onrender.com/configure' }] });
@@ -817,7 +817,7 @@ const server = http.createServer(async (req, res) => {
       const direct = await createStream(prov, kind, item);
       const cfgSeg = url.pathname.split('/').filter(Boolean)[0];
       const proxied = { name: 'IPTV', title: direct.title, url: `https://${req.headers.host}/${cfgSeg}/play/${kind}/${encodeURIComponent(itemId)}?p=${prov.pidx}` };
-      return sendJson(res, { streams: [{ name: 'IPTV', title: direct.title, url: direct.url }, { name: 'IPTV proxy', title: direct.title, url: proxied.url }] });
+      return sendJson(res, { streams: [proxied, { name: 'IPTV direct', title: direct.title, url: direct.url }] });
     }
 
     return sendJson(res, { error: 'not found' }, 404);
