@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.7.0',
+  version: '1.7.1',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -776,8 +776,16 @@ const server = http.createServer(async (req, res) => {
         const title = cm && cm.meta && cm.meta.name;
         if (!title) return sendJson(res, { streams: [] });
         const kind = type === 'series' ? 'vod' : 'vod';
-        const data = await portalCall(cfg, { type: 'vod', action: 'get_ordered_list', category: '*', sortby: 'added', hd: '0', not_ended: '0', p: '1', search: title }).catch(() => null);
-        const rows = asArray(data);
+        let rows = [];
+        for (const params of [
+          { type: 'vod', action: 'get_ordered_list', category: '*', sortby: 'added', hd: '0', not_ended: '0', p: '1', search: title },
+          { type: 'vod', action: 'get_ordered_list', sortby: 'added', hd: '0', not_ended: '0', p: '1', search: title },
+          { type: 'vod', action: 'get_ordered_list', category: '*', sortby: 'name', hd: '0', not_ended: '0', p: '1', abc: title[0].toLowerCase(), search: title },
+        ]) {
+          const data = await portalCall(cfg, params).catch(() => null);
+          rows = asArray(data);
+          if (rows.length) break;
+        }
         const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
         const match = rows.find((r) => norm(r.name) === norm(title)) || rows.find((r) => norm(r.name).includes(norm(title)));
         global.__ttDiag = { title, rows: rows.length, match: !!match };
