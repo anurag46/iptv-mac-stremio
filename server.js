@@ -188,9 +188,7 @@ async function getSession(cfg, force = false) {
       const ver = 'ImageDescription: 0.2.18-r23-250; ImageDate: Fri Jan 15 15:20:44 EET 2016; PORTAL version: 5.6.1; API Version: JS API version: 328; STB API version: 134; Player Engine version: 0x566';
       // Many portals work with URL+MAC only; extra identity/hash params
       // trigger "Not valid hash". Try minimal first, identity second.
-      const variants = [
-        { type: 'stb', action: 'get_profile', hd: '1', ver, num_banks: '2', stb_type: 'MAG250', auth_second_step: '0' },
-      ];
+      const variants = [];
       if (sn || deviceId || signature) {
         variants.push({ type: 'stb', action: 'get_profile', hd: '1', ver, num_banks: '2', sn, stb_type: 'MAG250', image_version: '218', video_out: 'hdmi', device_id: deviceId, device_id2: deviceId2, signature, auth_second_step: '0', hw_version: '1.7-BD-00', hw_version_2: '1.7-BD-00' });
       }
@@ -204,6 +202,7 @@ async function getSession(cfg, force = false) {
       for (const step of ['1', '0']) {
         variants.push({ type: 'stb', action: 'get_profile', hd: '1', ver, num_banks: '2', sn: dSn, stb_type: 'MAG250', image_version: '218', video_out: 'hdmi', device_id: dId, device_id2: dId2, signature: dSig, auth_second_step: step, hw_version: '1.7-BD-00', not_valid_token: '0', metrics, hw_version_2: '1.7-BD-00', timestamp: String(Math.floor(Date.now() / 1000)), api_signature: '262', prehash: '' });
       }
+      variants.push({ type: 'stb', action: 'get_profile', hd: '1', ver, num_banks: '2', stb_type: 'MAG250', auth_second_step: '0' });
       let profile = null;
       let lastProfileError = '';
       for (const params of variants) {
@@ -212,6 +211,7 @@ async function getSession(cfg, force = false) {
           if (pr && pr.status === 1) { lastProfileError = `blocked: ${pr.msg || pr.block_msg || 'status 1'}`; continue; }
           if (pr && pr.status === 2) { lastProfileError = 'login/password required (status 2)'; continue; }
           profile = pr;
+          profile._variant = variants.indexOf(params);
           break;
         } catch (e) { lastProfileError = e.message; }
       }
@@ -441,7 +441,7 @@ const server = http.createServer(async (req, res) => {
         const prof = session.profile || {};
         const profInfo = prof.profileError
           ? `profile error: ${prof.profileError}`
-          : `profile status=${prof.status !== undefined ? prof.status : '?'}${prof.msg ? ' msg=' + String(prof.msg).slice(0, 80) : ''}`;
+          : `profile status=${prof.status !== undefined ? prof.status : '?'}${prof.msg ? ' msg=' + String(prof.msg).slice(0, 80) : ''}${prof._variant !== undefined ? ' variant=' + prof._variant : ''}`;
         try {
           const items = await fetchList(cfg, 'live');
           return sendJson(res, { ok: true, channels: items.length, detail: profInfo });
