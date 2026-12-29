@@ -179,7 +179,7 @@ async function getSession(cfg, force = false) {
       const deviceId = crypto.createHash('sha256').update(cfg.mac).digest('hex').toUpperCase();
       const signature = crypto.createHash('sha256').update(sn + cfg.mac + deviceId + deviceId).digest('hex').toUpperCase();
       // Profile call completes login on most portals; ignore failures.
-      await portalRequest(
+      const profile = await portalRequest(
         cfg,
         endpoint,
         {
@@ -205,8 +205,8 @@ async function getSession(cfg, force = false) {
           prehash: '',
         },
         token
-      ).catch(() => {});
-      const session = { endpoint, token, at: Date.now() };
+      ).catch((e) => ({ profileError: e.message }));
+      const session = { endpoint, token, at: Date.now(), profile };
       sessions.set(key, session);
       return session;
     } catch (err) {
@@ -242,8 +242,15 @@ async function fetchList(cfg, kind) {
   if (hit && Date.now() - hit.at < LIST_MS) return hit.items;
   let items = [];
   if (kind === 'live') {
-    const data = await portalCall(cfg, { type: 'itv', action: 'get_all_channels' });
-    items = asArray(data);
+    try {
+      const data = await portalCall(cfg, { type: 'itv', action: 'get_all_channels' });
+      items = asArray(data);
+    } catch (e1) {
+      const data = await portalCall(cfg, {
+        type: 'itv', action: 'get_ordered_list', genre: '*', sortby: 'number', hd: '0', p: '1',
+      }).catch((e2) => { throw new Error(`channels: ${e1.message} | ordered_list: ${e2.message}`); });
+      items = asArray(data);
+    }
   } else {
     const type = kind === 'vod' ? 'vod' : 'series';
     // Page through ordered list (14 per page on most portals).
@@ -368,7 +375,7 @@ document.getElementById('test').onclick=async function(){
     var m=build();
     var r=await fetch(m.replace(/manifest\.json$/,'test'));
     var d=await r.json();
-    out.textContent=d.ok?('Portal OK - '+d.channels+' live channels found. Now copy the manifest link into Stremio.'):('Portal test failed: '+d.error);
+    out.textContent=d.ok?('Portal OK - '+d.channels+' live channels found ('+(d.detail||'')+'). Now copy the manifest link into Stremio.'):('Portal test failed: '+d.error);
   }catch(e){out.textContent='Test failed: '+e.message;}
 };
 document.getElementById('copy').onclick=function(){
@@ -402,8 +409,13 @@ const server = http.createServer(async (req, res) => {
     if (parts[0] === 'test') {
       if (!cfg) return sendJson(res, { ok: false, error: 'missing portal/MAC' }, 400);
       try {
+        const session = await getSession(cfg, true);
+        const prof = session.profile || {};
+        const profInfo = prof.profileError
+          ? `profile error: ${prof.profileError}`
+          : `profile status=${prof.status !== undefined ? prof.status : '?'}${prof.msg ? ' msg=' + String(prof.msg).slice(0, 80) : ''}`;
         const items = await fetchList(cfg, 'live');
-        return sendJson(res, { ok: true, channels: items.length });
+        return sendJson(res, { ok: true, channels: items.length, detail: profInfo });
       } catch (err) {
         return sendJson(res, { ok: false, error: err.message });
       }
