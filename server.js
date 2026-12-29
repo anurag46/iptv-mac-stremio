@@ -16,7 +16,7 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.5.3',
+  version: '1.5.4',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
@@ -389,6 +389,22 @@ async function createStream(cfg, kind, item) {
     if (!data) data = r;
   }
   global.__clErrs = errs;
+  global.__itemKeys = Object.keys(item).join(',');
+  global.__itemFlags = { is_series: item.is_series, has_files: item.has_files, series: Array.isArray(item.series) ? item.series.length : item.series, use_tmp: item.use_http_tmp_link, lb: item.use_load_balancing, storage: item.storage_id };
+  if (!data || !data.cmd) {
+    // VOD files/seasons live under movie_id
+    try {
+      const files = await portalCall(cfg, { type, action: 'get_ordered_list', movie_id: String(item.id), category: '*', sortby: 'added', hd: '0', not_ended: '0', p: '1' });
+      const rows = asArray(files);
+      global.__filesDiag = { n: rows.length, keys: rows[0] ? Object.keys(rows[0]).join(',') : '', cmdShape: rows[0] && rows[0].cmd ? String(rows[0].cmd).slice(0,30) : '' };
+      for (const row of rows) {
+        const sv = Array.isArray(row.series) && row.series.length ? String(row.series[0]) : seriesVal;
+        const r = await portalCall(cfg, { type, action: 'create_link', cmd: row.cmd || '', series: sv, forced_storage: 'undefined', disable_ad: '0', download: '0' }).catch(() => null);
+        if (r && r.cmd) { data = r; break; }
+        errs.push('file:' + String((r && r.error) || 'empty'));
+      }
+    } catch (e) { global.__filesDiag = { err: e.message.slice(0,80) }; }
+  }
   global.__cl = { keys: data ? Object.keys(data).join(',') : 'null', err: data ? String(data.error || '').slice(0,80) : '', storage: data ? String(data.storage_id || '') : '', cmdShape: data && data.cmd ? String(data.cmd).slice(0, 30).replace(/\/\/[^/]+/, '//HOST') : '', itemCmdShape: item.cmd ? String(item.cmd).slice(0,30).replace(/\/\/[^/]+/, '//HOST') : '' };
   let cmd = (data && data.cmd) || item.cmd || '';
   // cmd is usually "ffmpeg http://..." or "auto http://..."
@@ -509,7 +525,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(configurePage(req.headers.host));
     }
-    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name, last: lastReqs.slice(-10), streamDiag: global.__sd || null, playDiag: global.__pd || null, catDiag: global.__cd || null, clDiag: global.__cl || null, clAlt: global.__clAlt || null, clErrs: global.__clErrs || null });
+    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name, last: lastReqs.slice(-10), streamDiag: global.__sd || null, playDiag: global.__pd || null, catDiag: global.__cd || null, clDiag: global.__cl || null, clAlt: global.__clAlt || null, clErrs: global.__clErrs || null, itemKeys: global.__itemKeys || null, itemFlags: global.__itemFlags || null, filesDiag: global.__filesDiag || null });
     lastReqs.push(parts.slice(0, 3).join('/').slice(0, 80));
     if (parts[0] === 'categories') {
       if (!cfg) return sendJson(res, { ok: false }, 400);
