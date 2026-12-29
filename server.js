@@ -16,14 +16,14 @@ const UA =
 
 const manifest = {
   id: 'community.iptv.macportal',
-  version: '1.6.7',
+  version: '1.7.0',
   name: 'IPTV MAC Portal',
   description:
     'Watch your Stalker/MAG IPTV portal in Stremio: Live TV, VOD movies and series. ' +
     'Configure with your own portal URL and MAC address.',
   resources: ['catalog', 'meta', 'stream'],
   types: ['tv', 'movie', 'series'],
-  idPrefixes: ['iptv:'],
+  idPrefixes: ['iptv:', 'tt'],
   catalogs: [
     {
       type: 'tv',
@@ -578,7 +578,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(configurePage(req.headers.host));
     }
-    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name, last: lastReqs.slice(-10), streamDiag: global.__sd || null, playDiag: global.__pd || null, catDiag: global.__cd || null, clDiag: global.__cl || null, clAlt: global.__clAlt || null, clErrs: global.__clErrs || null, itemKeys: global.__itemKeys || null, itemFlags: global.__itemFlags || null, filesDiag: global.__filesDiag || null, searchDiag: global.__searchDiag || null });
+    if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name, last: lastReqs.slice(-10), streamDiag: global.__sd || null, playDiag: global.__pd || null, catDiag: global.__cd || null, clDiag: global.__cl || null, clAlt: global.__clAlt || null, clErrs: global.__clErrs || null, itemKeys: global.__itemKeys || null, itemFlags: global.__itemFlags || null, filesDiag: global.__filesDiag || null, searchDiag: global.__searchDiag || null, ttDiag: global.__ttDiag || null });
     lastReqs.push(parts.slice(0, 3).join('/').slice(0, 80));
     if (parts[0] === 'categories') {
       if (!cfg) return sendJson(res, { ok: false }, 400);
@@ -769,6 +769,23 @@ const server = http.createServer(async (req, res) => {
 
     if ((parts[0] === 'meta' || parts[0] === 'stream') && parts[2]) {
       const id = decodeURIComponent(parts[2]).replace(/\.json$/, '');
+      if (parts[0] === 'stream' && /^tt\d+/.test(id)) {
+        const tt = id.split(':')[0];
+        const type = parts[1] === 'series' ? 'series' : 'movie';
+        const cm = await fetch(`https://v3-cinemeta.strem.io/meta/${type}/${tt}.json`).then((r) => r.json()).catch(() => null);
+        const title = cm && cm.meta && cm.meta.name;
+        if (!title) return sendJson(res, { streams: [] });
+        const kind = type === 'series' ? 'vod' : 'vod';
+        const data = await portalCall(cfg, { type: 'vod', action: 'get_ordered_list', category: '*', sortby: 'added', hd: '0', not_ended: '0', p: '1', search: title }).catch(() => null);
+        const rows = asArray(data);
+        const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        const match = rows.find((r) => norm(r.name) === norm(title)) || rows.find((r) => norm(r.name).includes(norm(title)));
+        global.__ttDiag = { title, rows: rows.length, match: !!match };
+        if (!match) return sendJson(res, { streams: [] });
+        const direct = await createStream(cfg, kind, match);
+        const cfgSeg = url.pathname.split('/').filter(Boolean)[0];
+        return sendJson(res, { streams: [{ name: 'IPTV', title: match.name, url: direct.url }, { name: 'IPTV proxy', title: match.name, url: `https://${req.headers.host}/${cfgSeg}/play/vod/${encodeURIComponent(match.id)}?p=0` }] });
+      }
       const m = id.match(/^iptv:(?:p(\d+):)?(live|vod|series):(.+)$/);
       if (!m) return sendJson(res, parts[0] === 'meta' ? { meta: null } : { streams: [{ name: 'IPTV error', title: 'bad id: ' + id.slice(0,60), url: 'https://iptv-mac-stremio.onrender.com/configure' }] });
       const kind = m[2]; const itemId = m[3]; const prov = cfg.providers[Number(m[1] || 0)] || cfg;
