@@ -316,18 +316,23 @@ code{word-break:break-all;display:block;margin-top:16px;background:#f4f4f4;paddi
 addon URL only — use a service you are authorized to use, and don't share your install link.</p>
 <label>Portal URL</label><input id="portal" placeholder="http://host:8080/c/">
 <label>MAC address</label><input id="mac" placeholder="00:1A:79:XX:XX:XX">
-<button id="install">Install in Stremio</button>
+<button id="install">Install in Stremio</button> <button id="copy" type="button">Copy manifest link</button>
 <code id="link"></code>
 <script>
 function build(){
   var cfg={portal:document.getElementById('portal').value.trim(),
            mac:document.getElementById('mac').value.trim()};
-  var enc=encodeURIComponent(JSON.stringify(cfg));
+  var enc=btoa(unescape(encodeURIComponent(JSON.stringify(cfg)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
   var manifest='https://${host}/'+enc+'/manifest.json';
   document.getElementById('link').textContent=manifest;
   return manifest;
 }
 document.querySelectorAll('input').forEach(function(i){i.addEventListener('input',build)});
+document.getElementById('copy').onclick=function(){
+  var m=build();
+  if(navigator.clipboard){navigator.clipboard.writeText(m);}
+  this.textContent='Copied!';
+};
 document.getElementById('install').onclick=function(){
   var m=build();
   window.location='stremio://'+m.replace(/^https?:\\/\\//,'');
@@ -351,7 +356,14 @@ const server = http.createServer(async (req, res) => {
       return res.end(configurePage(req.headers.host));
     }
     if (parts[0] === 'health') return sendJson(res, { ok: true, name: manifest.name });
-    if (parts[0] === 'manifest.json') return sendJson(res, manifest);
+    if (parts[0] === 'manifest.json') {
+      if (!cfg) return sendJson(res, manifest);
+      // Configured install: Stremio must not ask for configuration again.
+      return sendJson(res, {
+        ...manifest,
+        behaviorHints: { configurable: true, configurationRequired: false },
+      });
+    }
 
     if (!cfg) {
       return sendJson(
